@@ -61,6 +61,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -436,9 +437,13 @@ private fun FinanceAppRoot(
     )
 
     if (showWorkspaceSheet) {
+        val workspaceSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showWorkspaceSheet = false },
-            containerColor = FinanceTheme.colors.surfaceCard
+            sheetState = workspaceSheetState,
+            containerColor = FinanceTheme.colors.surfaceCard,
+            tonalElevation = 0.dp,
+            modifier = Modifier.statusBarsPadding()
         ) {
             Column(
                 modifier = Modifier

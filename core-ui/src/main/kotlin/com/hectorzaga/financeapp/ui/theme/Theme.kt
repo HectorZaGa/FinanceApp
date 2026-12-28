@@ -188,12 +188,21 @@ fun FinanceAppTheme(
     }
 
     val colorScheme = when {
-        dynamicScheme != null -> dynamicScheme
+        dynamicScheme != null -> dynamicScheme.copy(
+            secondary = activeAccent,
+            onSecondary = activeOnAccent,
+            secondaryContainer = activeAccent,
+            onSecondaryContainer = activeOnAccent
+        )
         darkTheme -> darkColorScheme(
             primary = activeAccent,
             onPrimary = activeOnAccent,
             primaryContainer = activeAccentSoft,
             onPrimaryContainer = customColors.textPrimary,
+            secondary = activeAccent,
+            onSecondary = activeOnAccent,
+            secondaryContainer = activeAccent,
+            onSecondaryContainer = activeOnAccent,
             background = customColors.canvas,
             onBackground = customColors.textPrimary,
             surface = customColors.surfaceCard,
@@ -210,6 +219,10 @@ fun FinanceAppTheme(
             onPrimary = activeOnAccent,
             primaryContainer = activeAccentSoft,
             onPrimaryContainer = customColors.textPrimary,
+            secondary = activeAccent,
+            onSecondary = activeOnAccent,
+            secondaryContainer = activeAccent,
+            onSecondaryContainer = activeOnAccent,
             background = customColors.canvas,
             onBackground = customColors.textPrimary,
             surface = customColors.surfaceCard,
