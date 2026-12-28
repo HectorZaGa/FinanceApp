@@ -73,11 +73,12 @@ import com.hectorzaga.financeapp.ui.FinanceAppViewModel
 import com.hectorzaga.financeapp.ui.components.FinanceSlidingNavigationBar
 import com.hectorzaga.financeapp.ui.components.NavTabItem
 import com.hectorzaga.financeapp.ui.components.StatusPill
+import com.hectorzaga.financeapp.ui.screens.DashboardScreen
 import com.hectorzaga.financeapp.ui.screens.MovementsScreen
-import com.hectorzaga.financeapp.ui.screens.PhasePlaceholderScreen
 import com.hectorzaga.financeapp.ui.screens.RecurringScreen
 import com.hectorzaga.financeapp.ui.screens.SettingsScreen
 import com.hectorzaga.financeapp.ui.screens.SpacesScreen
+import com.hectorzaga.financeapp.ui.screens.StatsScreen
 import com.hectorzaga.financeapp.ui.theme.FinanceAppTheme
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
 import kotlinx.coroutines.flow.collectLatest
@@ -138,7 +139,7 @@ private fun FinanceAppRoot(
     uiState: FinanceAppUiState,
     viewModel: FinanceAppViewModel
 ) {
-    var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.MOVEMENTS.ordinal) }
+    var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.DASHBOARD.ordinal) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
     var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
@@ -269,12 +270,11 @@ private fun FinanceAppRoot(
                             .padding(innerPadding)
                     ) { page ->
                         when (MainTab.entries[page]) {
-                            MainTab.DASHBOARD -> PhasePlaceholderScreen(
-                                title = "Resumen financiero",
-                                subtitle = "KPIs del mes, evolución de ingresos vs. gastos y próximos vencimientos.",
-                                phaseLabel = "Fase 5",
-                                icon = Icons.Rounded.Dashboard,
-                                uiState = uiState
+                            MainTab.DASHBOARD -> DashboardScreen(
+                                uiState = uiState,
+                                onEnsureMonth = viewModel::ensureRecurringOccurrencesForMonth,
+                                onOpenMovements = { selectedTabIndex = MainTab.MOVEMENTS.ordinal },
+                                onOpenRecurring = { selectedTabIndex = MainTab.RECURRING.ordinal }
                             )
                             MainTab.MOVEMENTS -> MovementsScreen(
                                 uiState = uiState,
@@ -293,12 +293,9 @@ private fun FinanceAppRoot(
                                 onSetOccurrenceCancelled = viewModel::setOccurrenceCancelled,
                                 onVoidPayment = viewModel::voidOccurrencePayment
                             )
-                            MainTab.STATS -> PhasePlaceholderScreen(
-                                title = "Estadísticas",
-                                subtitle = "Comparativas entre períodos, ranking por categoría, ahorro y exportación CSV.",
-                                phaseLabel = "Fase 5",
-                                icon = Icons.Rounded.BarChart,
-                                uiState = uiState
+                            MainTab.STATS -> StatsScreen(
+                                uiState = uiState,
+                                onExportMessage = viewModel::emitMessage
                             )
                             MainTab.SPACES -> SpacesScreen(
                                 uiState = uiState,

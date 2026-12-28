@@ -709,6 +709,10 @@ class FinanceAppViewModel(
         _messages.tryEmit("Nombre actualizado")
     }
 
+    fun emitMessage(message: String) {
+        _messages.tryEmit(message)
+    }
+
     private data class BaseSlice(
         val profile: LocalUserProfile,
         val theme: AppThemePreferences,
