@@ -4,6 +4,14 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,17 +34,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -44,45 +55,53 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.hectorzaga.financeapp.BuildConfig
+import com.hectorzaga.financeapp.domain.model.AppThemePreferences
 import com.hectorzaga.financeapp.domain.model.Category
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
-import com.hectorzaga.financeapp.domain.model.ThemeMode
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.FinanceCard
-import com.hectorzaga.financeapp.ui.components.SectionLabel
 import com.hectorzaga.financeapp.ui.components.StatusPill
+import com.hectorzaga.financeapp.ui.settings.AppearanceSettingsView
+import com.hectorzaga.financeapp.ui.settings.SettingsMenuCard
+import com.hectorzaga.financeapp.ui.settings.SettingsSectionHeader
+import com.hectorzaga.financeapp.ui.settings.SettingsTopBar
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+import com.hectorzaga.financeapp.ui.theme.MonoSmall
 import java.io.File
 
 private enum class SettingsSection {
-    ROOT,
+    MAIN,
+    APPEARANCE,
     CATEGORIES,
-    PAYMENT_METHODS
+    PAYMENT_METHODS,
+    PROFILE_BACKUP,
+    REMOTE_SERVER
 }
 
 @Composable
 fun SettingsScreen(
     uiState: FinanceAppUiState,
     onBack: () -> Unit,
-    onSelectThemeMode: (ThemeMode) -> Unit,
+    onUpdateThemePrefs: ((AppThemePreferences) -> AppThemePreferences) -> Unit,
     onSaveProfileName: (String) -> Unit,
     onCreateCategory: (name: String, desc: String, iconKey: String, colorHex: String, type: TransactionType) -> Unit,
     onUpdateCategory: (id: String, name: String, desc: String, iconKey: String, colorHex: String) -> Unit,
@@ -99,74 +118,180 @@ fun SettingsScreen(
     onEmitMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeSection by remember { mutableStateOf(SettingsSection.ROOT) }
+    var currentSection by rememberSaveable { mutableStateOf(SettingsSection.MAIN) }
     val isAdmin = uiState.activeMember?.role?.canManageWorkspace == true
 
-    BackHandler(enabled = activeSection != SettingsSection.ROOT) {
-        activeSection = SettingsSection.ROOT
+    BackHandler(enabled = true) {
+        if (currentSection != SettingsSection.MAIN) {
+            currentSection = SettingsSection.MAIN
+        } else {
+            onBack()
+        }
     }
 
-    when (activeSection) {
-        SettingsSection.ROOT -> SettingsRootView(
-            uiState = uiState,
-            onBack = onBack,
-            onSelectThemeMode = onSelectThemeMode,
-            onSaveProfileName = onSaveProfileName,
-            onOpenCategories = { activeSection = SettingsSection.CATEGORIES },
-            onOpenPaymentMethods = { activeSection = SettingsSection.PAYMENT_METHODS },
-            onSaveWorkerUrl = onSaveWorkerUrl,
-            onTestWorkerConnection = onTestWorkerConnection,
-            onExportBackup = onExportBackup,
-            onImportBackupJson = onImportBackupJson,
-            onEmitMessage = onEmitMessage,
-            modifier = modifier
-        )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(FinanceTheme.colors.canvas)
+    ) {
+        AnimatedContent(
+            targetState = currentSection,
+            transitionSpec = {
+                if (targetState != SettingsSection.MAIN) {
+                    (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 6 }) togetherWith
+                        (fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { -it / 6 })
+                } else {
+                    (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { -it / 6 }) togetherWith
+                        (fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { it / 6 })
+                }
+            },
+            label = "FinanceSettingsSectionTransition"
+        ) { targetSection ->
+            when (targetSection) {
+                SettingsSection.MAIN -> MainSettingsMenu(
+                    uiState = uiState,
+                    onBackClick = onBack,
+                    onNavigate = { currentSection = it }
+                )
 
-        SettingsSection.CATEGORIES -> CategoriesManagementView(
-            categories = uiState.categories,
-            isAdmin = isAdmin,
-            onBack = { activeSection = SettingsSection.ROOT },
-            onCreateCategory = onCreateCategory,
-            onUpdateCategory = onUpdateCategory,
-            onToggleCategoryActive = onToggleCategoryActive,
-            onDeleteCategoryIfUnused = onDeleteCategoryIfUnused,
-            modifier = modifier
-        )
+                SettingsSection.APPEARANCE -> AppearanceSettingsView(
+                    prefs = uiState.themePreferences,
+                    onBackClick = { currentSection = SettingsSection.MAIN },
+                    onUpdatePrefs = onUpdateThemePrefs
+                )
 
-        SettingsSection.PAYMENT_METHODS -> PaymentMethodsManagementView(
-            methods = uiState.paymentMethods,
-            isAdmin = isAdmin,
-            onBack = { activeSection = SettingsSection.ROOT },
-            onCreatePaymentMethod = onCreatePaymentMethod,
-            onUpdatePaymentMethod = onUpdatePaymentMethod,
-            onTogglePaymentMethodActive = onTogglePaymentMethodActive,
-            onDeletePaymentMethodIfUnused = onDeletePaymentMethodIfUnused,
-            modifier = modifier
-        )
+                SettingsSection.CATEGORIES -> CategoriesManagementView(
+                    categories = uiState.categories,
+                    isAdmin = isAdmin,
+                    onBack = { currentSection = SettingsSection.MAIN },
+                    onCreateCategory = onCreateCategory,
+                    onUpdateCategory = onUpdateCategory,
+                    onToggleCategoryActive = onToggleCategoryActive,
+                    onDeleteCategoryIfUnused = onDeleteCategoryIfUnused
+                )
+
+                SettingsSection.PAYMENT_METHODS -> PaymentMethodsManagementView(
+                    methods = uiState.paymentMethods,
+                    isAdmin = isAdmin,
+                    onBack = { currentSection = SettingsSection.MAIN },
+                    onCreatePaymentMethod = onCreatePaymentMethod,
+                    onUpdatePaymentMethod = onUpdatePaymentMethod,
+                    onTogglePaymentMethodActive = onTogglePaymentMethodActive,
+                    onDeletePaymentMethodIfUnused = onDeletePaymentMethodIfUnused
+                )
+
+                SettingsSection.PROFILE_BACKUP -> ProfileAndBackupView(
+                    uiState = uiState,
+                    onBackClick = { currentSection = SettingsSection.MAIN },
+                    onSaveProfileName = onSaveProfileName,
+                    onExportBackup = onExportBackup,
+                    onImportBackupJson = onImportBackupJson,
+                    onEmitMessage = onEmitMessage
+                )
+
+                SettingsSection.REMOTE_SERVER -> RemoteServerSettingsView(
+                    uiState = uiState,
+                    onBackClick = { currentSection = SettingsSection.MAIN },
+                    onSaveWorkerUrl = onSaveWorkerUrl,
+                    onTestWorkerConnection = onTestWorkerConnection
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun SettingsRootView(
+private fun MainSettingsMenu(
     uiState: FinanceAppUiState,
-    onBack: () -> Unit,
-    onSelectThemeMode: (ThemeMode) -> Unit,
+    onBackClick: () -> Unit,
+    onNavigate: (SettingsSection) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .navigationBarsPadding()
+            .padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            SettingsTopBar(
+                title = "Configuración",
+                onBackClick = onBackClick
+            )
+
+            // 1. Apariencia (Clon exacto de NFC Bridge)
+            SettingsMenuCard(
+                icon = Icons.Rounded.Palette,
+                title = "Apariencia",
+                subtitle = "Tema, fondo OLED, color de acento, contraste automático e idioma",
+                onClick = { onNavigate(SettingsSection.APPEARANCE) }
+            )
+
+            // 2. Categorías
+            SettingsMenuCard(
+                icon = Icons.Rounded.Category,
+                title = "Categorías",
+                subtitle = "${uiState.categories.count { it.isActive }} activas de ${uiState.categories.size} en ${uiState.activeWorkspace?.name ?: "espacio"}",
+                onClick = { onNavigate(SettingsSection.CATEGORIES) }
+            )
+
+            // 3. Métodos de pago
+            SettingsMenuCard(
+                icon = Icons.Rounded.CreditCard,
+                title = "Métodos de pago",
+                subtitle = "${uiState.paymentMethods.count { it.isActive }} activos de ${uiState.paymentMethods.size}",
+                onClick = { onNavigate(SettingsSection.PAYMENT_METHODS) }
+            )
+
+            // 4. Servidor remoto (Cloudflare Worker)
+            SettingsMenuCard(
+                icon = Icons.Rounded.CloudSync,
+                title = "Servidor remoto",
+                subtitle = uiState.workerBaseUrl,
+                onClick = { onNavigate(SettingsSection.REMOTE_SERVER) }
+            )
+
+            // 5. Perfil y respaldo local
+            SettingsMenuCard(
+                icon = Icons.Rounded.Backup,
+                title = "Perfil y respaldo",
+                subtitle = "${uiState.localProfile.displayName} · Exportar e importar copia JSON",
+                onClick = { onNavigate(SettingsSection.PROFILE_BACKUP) }
+            )
+        }
+
+        // Pie de página monoespaciado estilo NFC Bridge
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 28.dp, bottom = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val shortId = uiState.localProfile.userId.take(8).ifBlank { "local" }
+            Text(
+                text = "FinanceApp · v${BuildConfig.VERSION_NAME} · ID $shortId",
+                style = MonoSmall,
+                color = FinanceTheme.colors.textMuted,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileAndBackupView(
+    uiState: FinanceAppUiState,
+    onBackClick: () -> Unit,
     onSaveProfileName: (String) -> Unit,
-    onOpenCategories: () -> Unit,
-    onOpenPaymentMethods: () -> Unit,
-    onSaveWorkerUrl: (String) -> Unit,
-    onTestWorkerConnection: () -> Unit,
     onExportBackup: ((String, String) -> Unit) -> Unit,
     onImportBackupJson: (String) -> Unit,
-    onEmitMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    onEmitMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     var nameInput by remember(uiState.localProfile.displayName) {
         mutableStateOf(uiState.localProfile.displayName)
-    }
-    var workerUrlInput by remember(uiState.workerBaseUrl) {
-        mutableStateOf(uiState.workerBaseUrl)
     }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -186,79 +311,34 @@ private fun SettingsRootView(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        SettingsHeader(title = "Configuración", onBack = onBack)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .navigationBarsPadding()
+            .padding(bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        SettingsTopBar(title = "Perfil y respaldo", onBackClick = onBackClick)
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                SectionLabel(text = "CATÁLOGOS DEL ESPACIO")
-                Spacer(modifier = Modifier.height(6.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsMenuRow(
-                        icon = Icons.Rounded.Category,
-                        title = "Categorías",
-                        subtitle = "${uiState.categories.count { it.isActive }} activas de ${uiState.categories.size} en ${uiState.activeWorkspace?.name ?: "espacio"}",
-                        onClick = onOpenCategories
-                    )
-                    SettingsMenuRow(
-                        icon = Icons.Rounded.CreditCard,
-                        title = "Métodos de pago",
-                        subtitle = "${uiState.paymentMethods.count { it.isActive }} activos de ${uiState.paymentMethods.size}",
-                        onClick = onOpenPaymentMethods
-                    )
-                }
-            }
-
-            item {
-                SectionLabel(text = "APARIENCIA")
-                Spacer(modifier = Modifier.height(6.dp))
-                FinanceCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader(title = "PERFIL LOCAL")
+            Surface(
+                color = FinanceTheme.colors.surfaceCard,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
-                        text = "Tema visual",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Nombre visible en este dispositivo",
+                        style = MaterialTheme.typography.titleSmall,
                         color = FinanceTheme.colors.textPrimary
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Heredado de NFC Bridge con soporte Oscuro, OLED puro y Claro.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FinanceTheme.colors.textMuted
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            ThemeMode.DARK to "Oscuro",
-                            ThemeMode.OLED to "OLED",
-                            ThemeMode.LIGHT to "Claro",
-                            ThemeMode.SYSTEM to "Sistema"
-                        ).forEach { (mode, label) ->
-                            FilterChip(
-                                selected = uiState.themePreferences.themeMode == mode,
-                                onClick = { onSelectThemeMode(mode) },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            item {
-                SectionLabel(text = "PERFIL LOCAL")
-                Spacer(modifier = Modifier.height(6.dp))
-                FinanceCard {
-                    Text(
-                        text = "Nombre en este dispositivo",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = FinanceTheme.colors.textPrimary
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it },
@@ -267,78 +347,41 @@ private fun SettingsRootView(
                         colors = FinanceTheme.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = { onSaveProfileName(nameInput) },
                         enabled = nameInput.trim().isNotEmpty() && nameInput.trim() != uiState.localProfile.displayName,
                         colors = FinanceTheme.filledButtonColors(),
+                        border = FinanceTheme.filledButtonBorder(),
                         shape = FinanceTheme.inputShape
                     ) {
                         Text("Guardar nombre")
                     }
                 }
             }
+        }
 
-            item {
-                SectionLabel(text = "SERVIDOR REMOTO (CLOUDFLARE WORKER)")
-                Spacer(modifier = Modifier.height(6.dp))
-                FinanceCard {
-                    Text(
-                        text = "URL del Worker de vinculación",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = FinanceTheme.colors.textPrimary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = workerUrlInput,
-                        onValueChange = { workerUrlInput = it },
-                        singleLine = true,
-                        shape = FinanceTheme.inputShape,
-                        colors = FinanceTheme.outlinedTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = { onSaveWorkerUrl(workerUrlInput) },
-                            enabled = workerUrlInput.trim().isNotEmpty() && workerUrlInput.trim() != uiState.workerBaseUrl,
-                            colors = FinanceTheme.filledButtonColors(),
-                            shape = FinanceTheme.inputShape,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Guardar URL") }
-                        OutlinedButton(
-                            onClick = onTestWorkerConnection,
-                            enabled = !uiState.isSyncBusy,
-                            shape = FinanceTheme.inputShape,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Probar")
-                        }
-                    }
-                }
-            }
-
-            item {
-                SectionLabel(text = "RESPALDO LOCAL (JSON)")
-                Spacer(modifier = Modifier.height(6.dp))
-                FinanceCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader(title = "RESPALDO LOCAL (JSON)")
+            Surface(
+                color = FinanceTheme.colors.surfaceCard,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
                         text = "Copia de seguridad del espacio activo",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = FinanceTheme.colors.textPrimary
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Exporta tus movimientos, categorías y gastos fijos en un archivo .json o restaura uno previo.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Exporta tus movimientos, períodos, categorías y gastos fijos en un archivo .json o restaura uno previo.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = FinanceTheme.colors.textMuted
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -369,6 +412,7 @@ private fun SettingsRootView(
                                 }
                             },
                             colors = FinanceTheme.filledButtonColors(),
+                            border = FinanceTheme.filledButtonBorder(),
                             shape = FinanceTheme.inputShape,
                             modifier = Modifier.weight(1f)
                         ) {
@@ -393,6 +437,87 @@ private fun SettingsRootView(
 }
 
 @Composable
+private fun RemoteServerSettingsView(
+    uiState: FinanceAppUiState,
+    onBackClick: () -> Unit,
+    onSaveWorkerUrl: (String) -> Unit,
+    onTestWorkerConnection: () -> Unit
+) {
+    var workerUrlInput by remember(uiState.workerBaseUrl) {
+        mutableStateOf(uiState.workerBaseUrl)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .navigationBarsPadding()
+            .padding(bottom = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        SettingsTopBar(title = "Servidor remoto", onBackClick = onBackClick)
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader(title = "CLOUDFLARE WORKER")
+            Surface(
+                color = FinanceTheme.colors.surfaceCard,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "URL del Worker de vinculación y sincronización",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    Text(
+                        text = "Se usa para generar enlaces/QR de invitación y sincronizar espacios compartidos entre dispositivos Android.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                    OutlinedTextField(
+                        value = workerUrlInput,
+                        onValueChange = { workerUrlInput = it },
+                        singleLine = true,
+                        shape = FinanceTheme.inputShape,
+                        colors = FinanceTheme.outlinedTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { onSaveWorkerUrl(workerUrlInput) },
+                            enabled = workerUrlInput.trim().isNotEmpty() && workerUrlInput.trim() != uiState.workerBaseUrl,
+                            colors = FinanceTheme.filledButtonColors(),
+                            border = FinanceTheme.filledButtonBorder(),
+                            shape = FinanceTheme.inputShape,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Guardar URL") }
+                        OutlinedButton(
+                            onClick = onTestWorkerConnection,
+                            enabled = !uiState.isSyncBusy,
+                            shape = FinanceTheme.inputShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Probar")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CategoriesManagementView(
     categories: List<Category>,
     isAdmin: Boolean,
@@ -400,8 +525,7 @@ private fun CategoriesManagementView(
     onCreateCategory: (name: String, desc: String, iconKey: String, colorHex: String, type: TransactionType) -> Unit,
     onUpdateCategory: (id: String, name: String, desc: String, iconKey: String, colorHex: String) -> Unit,
     onToggleCategoryActive: (id: String, isActive: Boolean) -> Unit,
-    onDeleteCategoryIfUnused: (id: String) -> Unit,
-    modifier: Modifier = Modifier
+    onDeleteCategoryIfUnused: (id: String) -> Unit
 ) {
     var selectedType by remember { mutableStateOf(TransactionType.EXPENSE) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -411,10 +535,15 @@ private fun CategoriesManagementView(
         categories.filter { it.type == selectedType }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        SettingsHeader(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .navigationBarsPadding()
+    ) {
+        SettingsTopBar(
             title = "Categorías",
-            onBack = onBack,
+            onBackClick = onBack,
             trailingAction = if (isAdmin) {
                 {
                     IconButton(onClick = { showCreateDialog = true }) {
@@ -425,15 +554,13 @@ private fun CategoriesManagementView(
                         )
                     }
                 }
-            } else {
-                null
-            }
+            } else null
         )
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
@@ -453,13 +580,13 @@ private fun CategoriesManagementView(
                 text = "Solo los Admins pueden crear, editar o desactivar categorías.",
                 style = MaterialTheme.typography.labelMedium,
                 color = FinanceTheme.colors.textMuted,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                modifier = Modifier.padding(vertical = 4.dp)
             )
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(filtered, key = { it.id }) { cat ->
@@ -537,7 +664,8 @@ private fun CategoriesManagementView(
                             }
                             Switch(
                                 checked = cat.isActive,
-                                onCheckedChange = { onToggleCategoryActive(cat.id, it) }
+                                onCheckedChange = { onToggleCategoryActive(cat.id, it) },
+                                colors = FinanceTheme.switchColors()
                             )
                         }
                     }
@@ -687,6 +815,7 @@ private fun CategoryEditorDialog(
                 onClick = { onSave(name.trim(), description.trim(), selectedIcon, selectedColor) },
                 enabled = name.trim().isNotEmpty(),
                 colors = FinanceTheme.filledButtonColors(),
+                border = FinanceTheme.filledButtonBorder(),
                 shape = FinanceTheme.inputShape
             ) {
                 Text("Guardar")
@@ -708,16 +837,20 @@ private fun PaymentMethodsManagementView(
     onCreatePaymentMethod: (name: String, iconKey: String) -> Unit,
     onUpdatePaymentMethod: (id: String, name: String, iconKey: String) -> Unit,
     onTogglePaymentMethodActive: (id: String, isActive: Boolean) -> Unit,
-    onDeletePaymentMethodIfUnused: (id: String) -> Unit,
-    modifier: Modifier = Modifier
+    onDeletePaymentMethodIfUnused: (id: String) -> Unit
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingMethod by remember { mutableStateOf<PaymentMethod?>(null) }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        SettingsHeader(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .navigationBarsPadding()
+    ) {
+        SettingsTopBar(
             title = "Métodos de pago",
-            onBack = onBack,
+            onBackClick = onBack,
             trailingAction = if (isAdmin) {
                 {
                     IconButton(onClick = { showCreateDialog = true }) {
@@ -728,9 +861,7 @@ private fun PaymentMethodsManagementView(
                         )
                     }
                 }
-            } else {
-                null
-            }
+            } else null
         )
 
         if (!isAdmin) {
@@ -738,13 +869,13 @@ private fun PaymentMethodsManagementView(
                 text = "Solo los Admins pueden gestionar métodos de pago.",
                 style = MaterialTheme.typography.labelMedium,
                 color = FinanceTheme.colors.textMuted,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                modifier = Modifier.padding(vertical = 4.dp)
             )
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(methods, key = { it.id }) { pm ->
@@ -809,7 +940,8 @@ private fun PaymentMethodsManagementView(
                             }
                             Switch(
                                 checked = pm.isActive,
-                                onCheckedChange = { onTogglePaymentMethodActive(pm.id, it) }
+                                onCheckedChange = { onTogglePaymentMethodActive(pm.id, it) },
+                                colors = FinanceTheme.switchColors()
                             )
                         }
                     }
@@ -909,6 +1041,7 @@ private fun PaymentMethodEditorDialog(
                 onClick = { onSave(name.trim(), selectedIcon) },
                 enabled = name.trim().isNotEmpty(),
                 colors = FinanceTheme.filledButtonColors(),
+                border = FinanceTheme.filledButtonBorder(),
                 shape = FinanceTheme.inputShape
             ) {
                 Text("Guardar")
@@ -920,87 +1053,4 @@ private fun PaymentMethodEditorDialog(
             }
         }
     )
-}
-
-@Composable
-private fun SettingsHeader(
-    title: String,
-    onBack: () -> Unit,
-    trailingAction: (@Composable () -> Unit)? = null
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Volver",
-                    tint = FinanceTheme.colors.textPrimary
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = FinanceTheme.colors.textPrimary
-            )
-        }
-        trailingAction?.invoke()
-    }
-}
-
-@Composable
-private fun SettingsMenuRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    FinanceCard(onClick = onClick) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(FinanceTheme.colors.surfaceElevated),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = FinanceTheme.colors.textPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = FinanceTheme.colors.textPrimary
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FinanceTheme.colors.textMuted
-                )
-            }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = FinanceTheme.colors.textMuted
-            )
-        }
-    }
 }

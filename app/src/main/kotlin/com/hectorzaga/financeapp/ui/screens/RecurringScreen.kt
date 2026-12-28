@@ -21,8 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Payments
@@ -65,8 +63,10 @@ import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
 import com.hectorzaga.financeapp.domain.model.RecurringTemplate
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.components.ActiveMonthNavigator
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.MonthYearPickerDialog
 import com.hectorzaga.financeapp.ui.components.SectionLabel
 import com.hectorzaga.financeapp.ui.components.StatusPill
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
@@ -88,6 +88,7 @@ private val dueDateFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale
 fun RecurringScreen(
     uiState: FinanceAppUiState,
     onEnsureMonth: (year: Int, month: Int) -> Unit,
+    onCreatePeriod: (YearMonth) -> Unit,
     onCreateTemplate: (
         type: TransactionType,
         name: String,
@@ -140,6 +141,17 @@ fun RecurringScreen(
 
     var viewMode by remember { mutableStateOf(RecurringViewMode.MONTHLY) }
     var visibleMonth by remember { mutableStateOf(YearMonth.now()) }
+    var showMonthPicker by remember { mutableStateOf(false) }
+    var periodToConfirmCreate by remember { mutableStateOf<YearMonth?>(null) }
+
+    val activeMonths = remember(uiState.workspacePeriods, uiState.transactions, uiState.recurringOccurrences) {
+        val set = linkedSetOf<YearMonth>()
+        uiState.workspacePeriods.forEach { set += YearMonth.of(it.year, it.month) }
+        uiState.transactions.forEach { set += YearMonth.from(LocalDate.ofEpochDay(it.occurredOnEpochDay)) }
+        uiState.recurringOccurrences.forEach { set += YearMonth.from(LocalDate.ofEpochDay(it.dueDateEpochDay)) }
+        set.sorted()
+    }
+    val activeMonthsSet = remember(activeMonths) { activeMonths.toSet() }
 
     var showCreateTemplateSheet by remember { mutableStateOf(false) }
     var editingTemplate by remember { mutableStateOf<RecurringTemplate?>(null) }
@@ -147,8 +159,10 @@ fun RecurringScreen(
     var detailOccurrence by remember { mutableStateOf<RecurringOccurrence?>(null) }
     var paymentToVoid by remember { mutableStateOf<OccurrencePayment?>(null) }
 
-    LaunchedEffect(activeWorkspace.id, visibleMonth) {
-        onEnsureMonth(visibleMonth.year, visibleMonth.monthValue)
+    LaunchedEffect(activeWorkspace.id, visibleMonth, activeMonthsSet) {
+        if (visibleMonth in activeMonthsSet) {
+            onEnsureMonth(visibleMonth.year, visibleMonth.monthValue)
+        }
     }
 
     val categoriesById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
@@ -217,27 +231,17 @@ fun RecurringScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(onClick = { visibleMonth = visibleMonth.minusMonths(1) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronLeft,
-                                    contentDescription = "Mes anterior",
-                                    tint = FinanceTheme.colors.textPrimary
-                                )
-                            }
                             Text(
-                                text = visibleMonth.format(monthHeaderFormatter)
-                                    .replaceFirstChar { it.uppercase() },
+                                text = "Período",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
                                 color = FinanceTheme.colors.textPrimary
                             )
-                            IconButton(onClick = { visibleMonth = visibleMonth.plusMonths(1) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChevronRight,
-                                    contentDescription = "Mes siguiente",
-                                    tint = FinanceTheme.colors.textPrimary
-                                )
-                            }
+                            ActiveMonthNavigator(
+                                selectedMonth = visibleMonth,
+                                activeMonths = activeMonths,
+                                onSelectActiveMonth = { visibleMonth = it },
+                                onOpenPicker = { showMonthPicker = true }
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -493,6 +497,61 @@ fun RecurringScreen(
                 OutlinedButton(onClick = { paymentToVoid = null }, shape = FinanceTheme.inputShape) {
                     Text("Cancelar")
                 }
+            }
+        )
+    }
+
+    if (showMonthPicker) {
+        MonthYearPickerDialog(
+            selectedMonth = visibleMonth,
+            activeMonths = activeMonthsSet,
+            onDismiss = { showMonthPicker = false },
+            onSelectMonth = { picked ->
+                showMonthPicker = false
+                if (picked in activeMonthsSet) {
+                    visibleMonth = picked
+                } else {
+                    periodToConfirmCreate = picked
+                }
+            }
+        )
+    }
+
+    periodToConfirmCreate?.let { pendingYm ->
+        val label = pendingYm.format(monthHeaderFormatter).replaceFirstChar { it.uppercase() }
+        AlertDialog(
+            onDismissRequest = { periodToConfirmCreate = null },
+            containerColor = FinanceTheme.colors.surfaceCard,
+            title = {
+                Text(
+                    text = "Crear período de $label",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Aún no existe un período creado para $label. ¿Deseas crearlo para generar sus obligaciones recurrentes?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onCreatePeriod(pendingYm)
+                        visibleMonth = pendingYm
+                        periodToConfirmCreate = null
+                    },
+                    colors = FinanceTheme.filledButtonColors(),
+                    shape = FinanceTheme.inputShape
+                ) { Text("Crear período") }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { periodToConfirmCreate = null },
+                    shape = FinanceTheme.inputShape
+                ) { Text("Cancelar") }
             }
         )
     }

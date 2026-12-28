@@ -11,6 +11,7 @@ import com.hectorzaga.financeapp.data.local.entity.RecurringTemplateEntity
 import com.hectorzaga.financeapp.data.local.entity.TransactionEntity
 import com.hectorzaga.financeapp.data.local.entity.WorkspaceEntity
 import com.hectorzaga.financeapp.data.local.entity.WorkspaceMemberEntity
+import com.hectorzaga.financeapp.data.local.entity.WorkspacePeriodEntity
 import com.hectorzaga.financeapp.domain.model.ActivityLog
 import com.hectorzaga.financeapp.domain.model.ApprovalStatus
 import com.hectorzaga.financeapp.domain.model.Category
@@ -25,6 +26,7 @@ import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.Workspace
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
+import com.hectorzaga.financeapp.domain.model.WorkspacePeriod
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.model.WorkspaceSnapshot
 import com.hectorzaga.financeapp.domain.repository.FinanceRepository
@@ -32,6 +34,7 @@ import com.hectorzaga.financeapp.domain.rules.FinanceRules
 import com.hectorzaga.financeapp.domain.rules.RecurringScheduler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.time.LocalDate
 import java.time.YearMonth
 import java.util.UUID
 
@@ -46,6 +49,9 @@ class LocalFinanceRepository(
 
     override fun observeWorkspaceMembers(workspaceId: String): Flow<List<WorkspaceMember>> =
         dao.observeMembers(workspaceId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeWorkspacePeriods(workspaceId: String): Flow<List<WorkspacePeriod>> =
+        dao.observeWorkspacePeriods(workspaceId).map { list -> list.map { it.toDomain() } }
 
     override fun observeCategories(workspaceId: String): Flow<List<Category>> =
         dao.observeCategories(workspaceId).map { list -> list.map { it.toDomain() } }
@@ -157,6 +163,61 @@ class LocalFinanceRepository(
                     createdAtMillis = now
                 )
             )
+        }
+    }
+
+    override suspend fun createWorkspacePeriod(
+        workspaceId: String,
+        year: Int,
+        month: Int,
+        actorId: String,
+        actorName: String
+    ): WorkspacePeriod {
+        val ym = YearMonth.of(year, month)
+        val now = System.currentTimeMillis()
+        val entity = WorkspacePeriodEntity(
+            workspaceId = workspaceId,
+            year = ym.year,
+            month = ym.monthValue,
+            createdAtMillis = now
+        )
+        database.withTransaction {
+            dao.insertWorkspacePeriodIgnore(entity)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "workspace_period",
+                    entityId = String.format("%04d-%02d", ym.year, ym.monthValue),
+                    action = "created",
+                    summary = "Creó el período ${String.format("%04d-%02d", ym.year, ym.monthValue)}",
+                    createdAtMillis = now
+                )
+            )
+        }
+        ensureOccurrencesForMonth(workspaceId, ym.year, ym.monthValue)
+        return entity.toDomain()
+    }
+
+    override suspend fun ensureCurrentMonthPeriodIfInitialized(
+        workspaceId: String,
+        year: Int,
+        month: Int
+    ) {
+        val existingCount = dao.countWorkspacePeriods(workspaceId)
+        if (existingCount > 0) {
+            val now = System.currentTimeMillis()
+            dao.insertWorkspacePeriodIgnore(
+                WorkspacePeriodEntity(
+                    workspaceId = workspaceId,
+                    year = year,
+                    month = month,
+                    createdAtMillis = now
+                )
+            )
+            ensureOccurrencesForMonth(workspaceId, year, month)
         }
     }
 
@@ -541,6 +602,15 @@ class LocalFinanceRepository(
             updatedAtMillis = now
         )
         database.withTransaction {
+            val txDate = LocalDate.ofEpochDay(occurredOnEpochDay)
+            dao.insertWorkspacePeriodIgnore(
+                WorkspacePeriodEntity(
+                    workspaceId = workspaceId,
+                    year = txDate.year,
+                    month = txDate.monthValue,
+                    createdAtMillis = now
+                )
+            )
             dao.insertTransaction(entity)
             dao.insertActivityLog(
                 ActivityLogEntity(
@@ -923,6 +993,15 @@ class LocalFinanceRepository(
                 createdAtMillis = now,
                 updatedAtMillis = now
             )
+            val payDate = LocalDate.ofEpochDay(paidOnEpochDay)
+            dao.insertWorkspacePeriodIgnore(
+                WorkspacePeriodEntity(
+                    workspaceId = occurrence.workspaceId,
+                    year = payDate.year,
+                    month = payDate.monthValue,
+                    createdAtMillis = now
+                )
+            )
             dao.insertTransaction(txEntity)
 
             val paymentEntity = OccurrencePaymentEntity(
@@ -1040,6 +1119,7 @@ class LocalFinanceRepository(
             exportedAtMillis = System.currentTimeMillis(),
             workspace = ws.toDomain(),
             members = dao.getMembersOnce(workspaceId).map { it.toDomain() },
+            periods = dao.getWorkspacePeriodsOnce(workspaceId).map { it.toDomain() },
             categories = dao.getCategoriesOnce(workspaceId).map { it.toDomain() },
             paymentMethods = dao.getPaymentMethodsOnce(workspaceId).map { it.toDomain() },
             transactions = dao.getTransactionsOnce(workspaceId).map { it.toDomain() },
@@ -1123,6 +1203,19 @@ class LocalFinanceRepository(
                     )
                 }
             )
+
+            if (snapshot.periods.isNotEmpty()) {
+                dao.insertWorkspacePeriods(
+                    snapshot.periods.map { p ->
+                        WorkspacePeriodEntity(
+                            workspaceId = ws.id,
+                            year = p.year,
+                            month = p.month,
+                            createdAtMillis = p.createdAtMillis
+                        )
+                    }
+                )
+            }
 
             if (snapshot.categories.isNotEmpty()) {
                 dao.insertCategories(
@@ -1380,6 +1473,13 @@ private fun WorkspaceMemberEntity.toDomain() = WorkspaceMember(
     displayName = displayName,
     role = runCatching { WorkspaceRole.valueOf(role) }.getOrDefault(WorkspaceRole.VIEWER),
     joinedAtMillis = joinedAtMillis
+)
+
+private fun WorkspacePeriodEntity.toDomain() = WorkspacePeriod(
+    workspaceId = workspaceId,
+    year = year,
+    month = month,
+    createdAtMillis = createdAtMillis
 )
 
 private fun CategoryEntity.toDomain() = Category(

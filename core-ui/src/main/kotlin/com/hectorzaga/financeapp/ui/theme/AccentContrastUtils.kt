@@ -1,6 +1,7 @@
 package com.hectorzaga.financeapp.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -58,6 +59,22 @@ object AccentContrastUtils {
         val (h, s, origL) = rgbToHsl(rawAccent.red, rawAccent.green, rawAccent.blue)
         return solveLightnessForContrast(h, s, origL, darkTheme, surfaceColor, targetContrast)
     }
+
+    fun toHexRgb(color: Color): String {
+        val r = (color.red * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val g = (color.green * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val b = (color.blue * 255f + 0.5f).toInt().coerceIn(0, 255)
+        return String.format("#%02X%02X%02X", r, g, b)
+    }
+
+    fun parseHexOrDefault(hex: String?, fallback: Color = ElectricBlue): Color {
+        if (hex.isNullOrBlank()) return fallback
+        return runCatching { Color(android.graphics.Color.parseColor(hex.trim())) }
+            .getOrDefault(fallback)
+    }
+
+    fun colorsDiffer(a: Color, b: Color): Boolean =
+        abs(a.red - b.red) > 0.02f || abs(a.green - b.green) > 0.02f || abs(a.blue - b.blue) > 0.02f
 
     private fun solveHuePreservingContrast(
         accent: Color,

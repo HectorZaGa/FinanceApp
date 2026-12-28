@@ -12,6 +12,7 @@ import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.Workspace
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
+import com.hectorzaga.financeapp.domain.model.WorkspacePeriod
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.model.WorkspaceSnapshot
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.Flow
 interface FinanceRepository {
     fun observeWorkspaces(): Flow<List<Workspace>>
     fun observeWorkspaceMembers(workspaceId: String): Flow<List<WorkspaceMember>>
+    fun observeWorkspacePeriods(workspaceId: String): Flow<List<WorkspacePeriod>>
     fun observeCategories(workspaceId: String): Flow<List<Category>>
     fun observePaymentMethods(workspaceId: String): Flow<List<PaymentMethod>>
     fun observeTransactions(workspaceId: String): Flow<List<Transaction>>
@@ -38,6 +40,21 @@ interface FinanceRepository {
     ): Workspace
 
     suspend fun renameWorkspace(workspaceId: String, newName: String, actorId: String, actorName: String)
+
+    // Períodos mensuales activos
+    suspend fun createWorkspacePeriod(
+        workspaceId: String,
+        year: Int,
+        month: Int,
+        actorId: String,
+        actorName: String
+    ): WorkspacePeriod
+
+    suspend fun ensureCurrentMonthPeriodIfInitialized(
+        workspaceId: String,
+        year: Int,
+        month: Int
+    )
 
     suspend fun addMember(
         workspaceId: String,

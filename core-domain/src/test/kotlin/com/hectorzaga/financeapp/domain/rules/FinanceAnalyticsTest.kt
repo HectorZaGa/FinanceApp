@@ -99,6 +99,8 @@ class FinanceAnalyticsTest {
         assertEquals(10000L, summary.overdueRecurringCents)
         assertEquals(1, summary.overdueCount)
         assertEquals(6, summary.monthlyEvolution.size)
+        assertEquals(dec, summary.monthlyEvolution.first().yearMonth)
+        assertEquals(YearMonth.of(2026, 7), summary.monthlyEvolution.last().yearMonth)
     }
 
     @Test

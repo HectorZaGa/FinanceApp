@@ -23,6 +23,7 @@ import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.Workspace
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
+import com.hectorzaga.financeapp.domain.model.WorkspacePeriod
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.model.WorkspaceSnapshot
 import com.hectorzaga.financeapp.domain.repository.FinanceRepository
@@ -55,6 +56,7 @@ data class FinanceAppUiState(
     val activeWorkspace: Workspace? = null,
     val members: List<WorkspaceMember> = emptyList(),
     val activeMember: WorkspaceMember? = null,
+    val workspacePeriods: List<WorkspacePeriod> = emptyList(),
     val categories: List<Category> = emptyList(),
     val paymentMethods: List<PaymentMethod> = emptyList(),
     val transactions: List<Transaction> = emptyList(),
@@ -96,6 +98,10 @@ class FinanceAppViewModel(
 
     private val membersFlow = activeWorkspaceFlow.flatMapLatest { ws ->
         if (ws == null) flowOf(emptyList()) else repository.observeWorkspaceMembers(ws.id)
+    }
+
+    private val periodsFlow = activeWorkspaceFlow.flatMapLatest { ws ->
+        if (ws == null) flowOf(emptyList()) else repository.observeWorkspacePeriods(ws.id)
     }
 
     private val categoriesFlow = activeWorkspaceFlow.flatMapLatest { ws ->
@@ -149,9 +155,10 @@ class FinanceAppViewModel(
     private val recurringDataFlow = combine(
         recurringTemplatesFlow,
         recurringOccurrencesFlow,
-        occurrencePaymentsFlow
-    ) { templates, occurrences, payments ->
-        RecurringSlice(templates, occurrences, payments)
+        occurrencePaymentsFlow,
+        periodsFlow
+    ) { templates, occurrences, payments, periods ->
+        RecurringSlice(templates, occurrences, payments, periods)
     }
 
     private val syncStateFlow = combine(
@@ -187,6 +194,7 @@ class FinanceAppViewModel(
             activeWorkspace = base.activeWorkspace,
             members = core.members,
             activeMember = activeMember,
+            workspacePeriods = rec.periods,
             categories = core.categories,
             paymentMethods = core.paymentMethods,
             transactions = core.transactions,
@@ -206,11 +214,11 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             val profile = preferences.userProfile.value
             val defaultWs = repository.ensureDefaultWorkspace(profile.userId, profile.displayName)
-            if (preferences.activeWorkspaceId.value == null) {
-                preferences.setActiveWorkspaceId(defaultWs.id)
+            val targetWsId = preferences.activeWorkspaceId.value ?: defaultWs.id.also {
+                preferences.setActiveWorkspaceId(it)
             }
             val now = YearMonth.now()
-            repository.ensureOccurrencesForMonth(defaultWs.id, now.year, now.monthValue)
+            repository.ensureCurrentMonthPeriodIfInitialized(targetWsId, now.year, now.monthValue)
         }
     }
 
@@ -218,7 +226,23 @@ class FinanceAppViewModel(
         preferences.setActiveWorkspaceId(workspaceId)
         val now = YearMonth.now()
         viewModelScope.launch {
-            repository.ensureOccurrencesForMonth(workspaceId, now.year, now.monthValue)
+            repository.ensureCurrentMonthPeriodIfInitialized(workspaceId, now.year, now.monthValue)
+        }
+    }
+
+    fun createPeriod(yearMonth: YearMonth) {
+        val state = uiState.value
+        val ws = state.activeWorkspace ?: return
+        val actor = state.activeMember ?: return
+        viewModelScope.launch {
+            repository.createWorkspacePeriod(
+                workspaceId = ws.id,
+                year = yearMonth.year,
+                month = yearMonth.monthValue,
+                actorId = actor.userId,
+                actorName = actor.displayName
+            )
+            _messages.tryEmit("Período ${String.format("%02d/%04d", yearMonth.monthValue, yearMonth.year)} creado")
         }
     }
 
@@ -809,8 +833,8 @@ class FinanceAppViewModel(
         }
     }
 
-    fun updateThemeMode(mode: ThemeMode) {
-        preferences.updateThemeMode(mode)
+    fun updateThemePreferences(transform: (AppThemePreferences) -> AppThemePreferences) {
+        preferences.updateThemePreferences(transform)
     }
 
     fun updateProfileName(name: String) {
@@ -841,7 +865,8 @@ class FinanceAppViewModel(
     private data class RecurringSlice(
         val templates: List<RecurringTemplate>,
         val occurrences: List<RecurringOccurrence>,
-        val payments: List<OccurrencePayment>
+        val payments: List<OccurrencePayment>,
+        val periods: List<WorkspacePeriod>
     )
 
     private data class SyncSlice(

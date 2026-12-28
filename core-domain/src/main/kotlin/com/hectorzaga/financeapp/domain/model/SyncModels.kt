@@ -8,6 +8,7 @@ data class WorkspaceSnapshot(
     val exportedAtMillis: Long,
     val workspace: Workspace,
     val members: List<WorkspaceMember>,
+    val periods: List<WorkspacePeriod> = emptyList(),
     val categories: List<Category>,
     val paymentMethods: List<PaymentMethod>,
     val transactions: List<Transaction>,

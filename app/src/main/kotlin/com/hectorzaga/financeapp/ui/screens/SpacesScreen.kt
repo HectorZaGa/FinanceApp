@@ -626,6 +626,11 @@ private fun CreateRemoteInviteDialog(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
+                        selected = selectedRole == WorkspaceRole.ADMIN,
+                        onClick = { selectedRole = WorkspaceRole.ADMIN },
+                        label = { Text("Admin") }
+                    )
+                    FilterChip(
                         selected = selectedRole == WorkspaceRole.EDITOR,
                         onClick = { selectedRole = WorkspaceRole.EDITOR },
                         label = { Text("Editor") }
@@ -637,10 +642,10 @@ private fun CreateRemoteInviteDialog(
                     )
                 }
                 Text(
-                    text = if (selectedRole == WorkspaceRole.EDITOR) {
-                        "Editor: puede registrar movimientos/pagos sujetos a tu aprobación."
-                    } else {
-                        "Lector: solo puede consultar el espacio y sus estadísticas."
+                    text = when (selectedRole) {
+                        WorkspaceRole.ADMIN -> "Admin: control total del espacio, categorías, miembros y aprobaciones."
+                        WorkspaceRole.EDITOR -> "Editor: puede registrar movimientos/pagos sujetos a tu aprobación."
+                        WorkspaceRole.VIEWER -> "Lector: solo puede consultar el espacio y sus estadísticas."
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = FinanceTheme.colors.textMuted

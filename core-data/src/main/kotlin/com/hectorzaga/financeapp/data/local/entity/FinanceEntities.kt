@@ -39,6 +39,26 @@ data class WorkspaceMemberEntity(
 )
 
 @Entity(
+    tableName = "workspace_periods",
+    primaryKeys = ["workspaceId", "year", "month"],
+    foreignKeys = [
+        ForeignKey(
+            entity = WorkspaceEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["workspaceId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("workspaceId")]
+)
+data class WorkspacePeriodEntity(
+    val workspaceId: String,
+    val year: Int,
+    val month: Int,
+    val createdAtMillis: Long
+)
+
+@Entity(
     tableName = "categories",
     foreignKeys = [
         ForeignKey(

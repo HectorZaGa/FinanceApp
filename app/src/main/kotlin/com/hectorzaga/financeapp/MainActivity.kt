@@ -1,13 +1,15 @@
 package com.hectorzaga.financeapp
 
 import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -54,6 +56,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -68,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -86,6 +90,9 @@ import com.hectorzaga.financeapp.ui.screens.RecurringScreen
 import com.hectorzaga.financeapp.ui.screens.SettingsScreen
 import com.hectorzaga.financeapp.ui.screens.SpacesScreen
 import com.hectorzaga.financeapp.ui.screens.StatsScreen
+import com.hectorzaga.financeapp.ui.settings.AppLocaleHelper
+import com.hectorzaga.financeapp.ui.settings.ParallaxSettingsHost
+import com.hectorzaga.financeapp.ui.theme.AccentContrastUtils
 import com.hectorzaga.financeapp.ui.theme.FinanceAppTheme
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
 import kotlinx.coroutines.flow.collectLatest
@@ -111,6 +118,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLocaleHelper.captureSystemLocaleFromConfiguration(resources.configuration)
         enableEdgeToEdge()
         consumeInviteIntent(intent)
 
@@ -128,23 +136,49 @@ class MainActivity : ComponentActivity() {
                 viewModel.resolveRemoteInvite(code)
             }
 
+            val prefs = uiState.themePreferences
             val systemDark = isSystemInDarkTheme()
-            val (darkTheme, pureBlack) = when (uiState.themePreferences.themeMode) {
-                ThemeMode.DARK -> true to false
-                ThemeMode.OLED -> true to true
-                ThemeMode.LIGHT -> false to false
-                ThemeMode.SYSTEM -> systemDark to false
+            val darkTheme = when (prefs.themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> systemDark
+            }
+            val customAccent = remember(prefs.accentHex) {
+                AccentContrastUtils.parseHexOrDefault(prefs.accentHex)
             }
 
-            FinanceAppTheme(
-                darkTheme = darkTheme,
-                pureBlackBackground = pureBlack
+            // Aplicar idioma seleccionado (Sistema / Español / English) igual que NFC Bridge
+            val baseContext = LocalContext.current
+            val baseConfig = LocalConfiguration.current
+            val localizedContext = remember(prefs.language, baseContext, baseConfig) {
+                val targetLocale = AppLocaleHelper.resolveLocale(prefs.language, baseContext.applicationContext)
+                val cfg = Configuration(baseConfig).apply {
+                    setLocale(targetLocale)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        setLocales(LocaleList(targetLocale))
+                    }
+                }
+                baseContext.createConfigurationContext(cfg)
+            }
+            val localizedConfig = remember(localizedContext) { localizedContext.resources.configuration }
+
+            CompositionLocalProvider(
+                LocalConfiguration provides localizedConfig,
+                LocalContext provides localizedContext
             ) {
-                FinanceAppRoot(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    onExitApp = { finish() }
-                )
+                FinanceAppTheme(
+                    customAccent = customAccent,
+                    darkTheme = darkTheme,
+                    dynamicColor = prefs.dynamicColors,
+                    pureBlackBackground = prefs.pureBlackBackground,
+                    adaptiveContrast = prefs.adaptiveAccentContrast
+                ) {
+                    FinanceAppRoot(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onExitApp = { finish() }
+                    )
+                }
             }
         }
     }
@@ -183,10 +217,6 @@ private fun FinanceAppRoot(
         }
     }
 
-    BackHandler(enabled = showSettings) {
-        showSettings = false
-    }
-
     BackHandler(enabled = !showSettings) {
         val now = System.currentTimeMillis()
         if (now - lastBackPressTime < 2000L) {
@@ -197,175 +227,174 @@ private fun FinanceAppRoot(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        AnimatedContent(
-            targetState = showSettings,
-            label = "SettingsTransition"
-        ) { inSettings ->
-            if (inSettings) {
-                Scaffold(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding(),
-                    containerColor = FinanceTheme.colors.canvas,
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
-                ) { padding ->
-                    SettingsScreen(
-                        uiState = uiState,
-                        onBack = { showSettings = false },
-                        onSelectThemeMode = viewModel::updateThemeMode,
-                        onSaveProfileName = viewModel::updateProfileName,
-                        onCreateCategory = viewModel::createCategory,
-                        onUpdateCategory = viewModel::updateCategory,
-                        onToggleCategoryActive = viewModel::toggleCategoryActive,
-                        onDeleteCategoryIfUnused = viewModel::deleteCategoryIfUnused,
-                        onCreatePaymentMethod = viewModel::createPaymentMethod,
-                        onUpdatePaymentMethod = viewModel::updatePaymentMethod,
-                        onTogglePaymentMethodActive = viewModel::togglePaymentMethodActive,
-                        onDeletePaymentMethodIfUnused = viewModel::deletePaymentMethodIfUnused,
-                        onSaveWorkerUrl = viewModel::updateWorkerBaseUrl,
-                        onTestWorkerConnection = viewModel::testWorkerConnection,
-                        onExportBackup = viewModel::exportActiveWorkspaceBackup,
-                        onImportBackupJson = viewModel::importWorkspaceBackupJson,
-                        onEmitMessage = viewModel::emitMessage,
-                        modifier = Modifier.padding(padding)
-                    )
-                }
-            } else {
-                val pagerState = rememberPagerState(
-                    initialPage = selectedTabIndex,
-                    pageCount = { MainTab.entries.size }
-                )
-                var pendingTargetPage by remember { mutableStateOf<Int?>(null) }
-                var directJump by remember { mutableStateOf<DirectTabJump?>(null) }
-                val directJumpProgress = remember { Animatable(0f) }
+    ParallaxSettingsHost(
+        showSettings = showSettings,
+        mainContent = {
+            val pagerState = rememberPagerState(
+                initialPage = selectedTabIndex,
+                pageCount = { MainTab.entries.size }
+            )
+            var pendingTargetPage by remember { mutableStateOf<Int?>(null) }
+            var directJump by remember { mutableStateOf<DirectTabJump?>(null) }
+            val directJumpProgress = remember { Animatable(0f) }
 
-                LaunchedEffect(pagerState) {
-                    snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
-                        .distinctUntilChanged()
-                        .collect { (settled, scrolling) ->
-                            if (!scrolling && pendingTargetPage == null && directJump == null && selectedTabIndex != settled) {
-                                selectedTabIndex = settled
-                            }
-                        }
-                }
-
-                LaunchedEffect(selectedTabIndex) {
-                    val targetPage = selectedTabIndex
-                    val startPage = pagerState.currentPage
-                    if (startPage != targetPage || pagerState.currentPageOffsetFraction != 0f) {
-                        pendingTargetPage = targetPage
-                        try {
-                            if (abs(targetPage - startPage) >= 2 && directJump == null) {
-                                directJump = DirectTabJump(startPage, targetPage)
-                                directJumpProgress.snapTo(0f)
-                                pagerState.scrollToPage(targetPage)
-                                directJumpProgress.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                                )
-                            } else {
-                                directJump = null
-                                pagerState.animateScrollToPage(
-                                    page = targetPage,
-                                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
-                                )
-                            }
-                        } finally {
-                            if (pendingTargetPage == targetPage) {
-                                pendingTargetPage = null
-                                directJump = null
-                            }
+            LaunchedEffect(pagerState) {
+                snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+                    .distinctUntilChanged()
+                    .collect { (settled, scrolling) ->
+                        if (!scrolling && pendingTargetPage == null && directJump == null && selectedTabIndex != settled) {
+                            selectedTabIndex = settled
                         }
                     }
-                }
+            }
 
-                val navOffsetProvider: () -> Float = {
-                    directJump?.let { jump ->
-                        jump.fromPage + (jump.toPage - jump.fromPage) * directJumpProgress.value
-                    } ?: (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                        .coerceIn(0f, (MainTab.entries.size - 1).toFloat())
-                }
-
-                val navItems = remember {
-                    MainTab.entries.map { NavTabItem(label = it.label, icon = it.icon) }
-                }
-
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    containerColor = FinanceTheme.colors.canvas,
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                    topBar = {
-                        FinanceTopBar(
-                            uiState = uiState,
-                            onOpenWorkspacePicker = { showWorkspaceSheet = true },
-                            onQuickSync = viewModel::syncActiveWorkspace,
-                            onOpenSettings = { showSettings = true }
-                        )
-                    },
-                    bottomBar = {
-                        FinanceSlidingNavigationBar(
-                            tabs = navItems,
-                            animatedPageOffsetProvider = navOffsetProvider,
-                            onTabSelected = { selectedTabIndex = it }
-                        )
-                    }
-                ) { innerPadding ->
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) { page ->
-                        when (MainTab.entries[page]) {
-                            MainTab.DASHBOARD -> DashboardScreen(
-                                uiState = uiState,
-                                onEnsureMonth = viewModel::ensureRecurringOccurrencesForMonth,
-                                onOpenMovements = { selectedTabIndex = MainTab.MOVEMENTS.ordinal },
-                                onOpenRecurring = { selectedTabIndex = MainTab.RECURRING.ordinal }
+            LaunchedEffect(selectedTabIndex) {
+                val targetPage = selectedTabIndex
+                val startPage = pagerState.currentPage
+                if (startPage != targetPage || pagerState.currentPageOffsetFraction != 0f) {
+                    pendingTargetPage = targetPage
+                    try {
+                        if (abs(targetPage - startPage) >= 2 && directJump == null) {
+                            directJump = DirectTabJump(startPage, targetPage)
+                            directJumpProgress.snapTo(0f)
+                            pagerState.scrollToPage(targetPage)
+                            directJumpProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
                             )
-                            MainTab.MOVEMENTS -> MovementsScreen(
-                                uiState = uiState,
-                                onCreateTransaction = viewModel::createTransaction,
-                                onUpdateTransaction = viewModel::updateTransaction,
-                                onDeleteTransaction = viewModel::deleteTransaction,
-                                onReviewTransaction = viewModel::reviewTransaction
+                        } else {
+                            directJump = null
+                            pagerState.animateScrollToPage(
+                                page = targetPage,
+                                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
                             )
-                            MainTab.RECURRING -> RecurringScreen(
-                                uiState = uiState,
-                                onEnsureMonth = viewModel::ensureRecurringOccurrencesForMonth,
-                                onCreateTemplate = viewModel::createRecurringTemplate,
-                                onUpdateTemplate = viewModel::updateRecurringTemplate,
-                                onToggleTemplateActive = viewModel::toggleRecurringTemplateActive,
-                                onRecordPayment = viewModel::recordOccurrencePayment,
-                                onSetOccurrenceCancelled = viewModel::setOccurrenceCancelled,
-                                onVoidPayment = viewModel::voidOccurrencePayment
-                            )
-                            MainTab.STATS -> StatsScreen(
-                                uiState = uiState,
-                                onExportMessage = viewModel::emitMessage
-                            )
-                            MainTab.SPACES -> SpacesScreen(
-                                uiState = uiState,
-                                onSelectWorkspace = viewModel::selectWorkspace,
-                                onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
-                                onRenameWorkspace = viewModel::renameActiveWorkspace,
-                                onAddMember = viewModel::addMember,
-                                onUpdateMemberRole = viewModel::updateMemberRole,
-                                onRemoveMember = viewModel::removeMember,
-                                onSwitchActiveActor = viewModel::switchActiveActor,
-                                onCreateRemoteInvite = viewModel::createRemoteInvite,
-                                onDismissInviteLink = viewModel::dismissInviteLink,
-                                onResolveRemoteInvite = viewModel::resolveRemoteInvite,
-                                onSyncActiveWorkspace = viewModel::syncActiveWorkspace,
-                                onEmitMessage = viewModel::emitMessage
-                            )
+                        }
+                    } finally {
+                        if (pendingTargetPage == targetPage) {
+                            pendingTargetPage = null
+                            directJump = null
                         }
                     }
                 }
             }
+
+            val navOffsetProvider: () -> Float = {
+                directJump?.let { jump ->
+                    jump.fromPage + (jump.toPage - jump.fromPage) * directJumpProgress.value
+                } ?: (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(0f, (MainTab.entries.size - 1).toFloat())
+            }
+
+            val navItems = remember {
+                MainTab.entries.map { NavTabItem(label = it.label, icon = it.icon) }
+            }
+
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = FinanceTheme.colors.canvas,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                topBar = {
+                    FinanceTopBar(
+                        uiState = uiState,
+                        onOpenWorkspacePicker = { showWorkspaceSheet = true },
+                        onQuickSync = viewModel::syncActiveWorkspace,
+                        onOpenSettings = { showSettings = true }
+                    )
+                },
+                bottomBar = {
+                    FinanceSlidingNavigationBar(
+                        tabs = navItems,
+                        animatedPageOffsetProvider = navOffsetProvider,
+                        onTabSelected = { selectedTabIndex = it }
+                    )
+                }
+            ) { innerPadding ->
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) { page ->
+                    when (MainTab.entries[page]) {
+                        MainTab.DASHBOARD -> DashboardScreen(
+                            uiState = uiState,
+                            onEnsureMonth = viewModel::ensureRecurringOccurrencesForMonth,
+                            onCreatePeriod = viewModel::createPeriod,
+                            onOpenMovements = { selectedTabIndex = MainTab.MOVEMENTS.ordinal },
+                            onOpenRecurring = { selectedTabIndex = MainTab.RECURRING.ordinal }
+                        )
+                        MainTab.MOVEMENTS -> MovementsScreen(
+                            uiState = uiState,
+                            onCreateTransaction = viewModel::createTransaction,
+                            onUpdateTransaction = viewModel::updateTransaction,
+                            onDeleteTransaction = viewModel::deleteTransaction,
+                            onReviewTransaction = viewModel::reviewTransaction
+                        )
+                        MainTab.RECURRING -> RecurringScreen(
+                            uiState = uiState,
+                            onEnsureMonth = viewModel::ensureRecurringOccurrencesForMonth,
+                            onCreatePeriod = viewModel::createPeriod,
+                            onCreateTemplate = viewModel::createRecurringTemplate,
+                            onUpdateTemplate = viewModel::updateRecurringTemplate,
+                            onToggleTemplateActive = viewModel::toggleRecurringTemplateActive,
+                            onRecordPayment = viewModel::recordOccurrencePayment,
+                            onSetOccurrenceCancelled = viewModel::setOccurrenceCancelled,
+                            onVoidPayment = viewModel::voidOccurrencePayment
+                        )
+                        MainTab.STATS -> StatsScreen(
+                            uiState = uiState,
+                            onExportMessage = viewModel::emitMessage
+                        )
+                        MainTab.SPACES -> SpacesScreen(
+                            uiState = uiState,
+                            onSelectWorkspace = viewModel::selectWorkspace,
+                            onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
+                            onRenameWorkspace = viewModel::renameActiveWorkspace,
+                            onAddMember = viewModel::addMember,
+                            onUpdateMemberRole = viewModel::updateMemberRole,
+                            onRemoveMember = viewModel::removeMember,
+                            onSwitchActiveActor = viewModel::switchActiveActor,
+                            onCreateRemoteInvite = viewModel::createRemoteInvite,
+                            onDismissInviteLink = viewModel::dismissInviteLink,
+                            onResolveRemoteInvite = viewModel::resolveRemoteInvite,
+                            onSyncActiveWorkspace = viewModel::syncActiveWorkspace,
+                            onEmitMessage = viewModel::emitMessage
+                        )
+                    }
+                }
+            }
+        },
+        settingsContent = {
+            Scaffold(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+                containerColor = FinanceTheme.colors.canvas,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+            ) { padding ->
+                SettingsScreen(
+                    uiState = uiState,
+                    onBack = { showSettings = false },
+                    onUpdateThemePrefs = viewModel::updateThemePreferences,
+                    onSaveProfileName = viewModel::updateProfileName,
+                    onCreateCategory = viewModel::createCategory,
+                    onUpdateCategory = viewModel::updateCategory,
+                    onToggleCategoryActive = viewModel::toggleCategoryActive,
+                    onDeleteCategoryIfUnused = viewModel::deleteCategoryIfUnused,
+                    onCreatePaymentMethod = viewModel::createPaymentMethod,
+                    onUpdatePaymentMethod = viewModel::updatePaymentMethod,
+                    onTogglePaymentMethodActive = viewModel::togglePaymentMethodActive,
+                    onDeletePaymentMethodIfUnused = viewModel::deletePaymentMethodIfUnused,
+                    onSaveWorkerUrl = viewModel::updateWorkerBaseUrl,
+                    onTestWorkerConnection = viewModel::testWorkerConnection,
+                    onExportBackup = viewModel::exportActiveWorkspaceBackup,
+                    onImportBackupJson = viewModel::importWorkspaceBackupJson,
+                    onEmitMessage = viewModel::emitMessage,
+                    modifier = Modifier.padding(padding)
+                )
+            }
         }
-    }
+    )
 
     if (showWorkspaceSheet) {
         ModalBottomSheet(
@@ -428,6 +457,7 @@ private fun FinanceAppRoot(
                         showCreateWorkspaceDialog = true
                     },
                     colors = FinanceTheme.filledButtonColors(),
+                    border = FinanceTheme.filledButtonBorder(),
                     shape = FinanceTheme.inputShape,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -449,6 +479,11 @@ private fun FinanceAppRoot(
     }
 
     uiState.pendingInvitePreview?.let { preview ->
+        val roleDesc = when (preview.assignedRole) {
+            WorkspaceRole.ADMIN -> "Admin (control total y aprobaciones)"
+            WorkspaceRole.EDITOR -> "Editor (requiere aprobación de Admin)"
+            WorkspaceRole.VIEWER -> "Lector (solo consulta)"
+        }
         AlertDialog(
             onDismissRequest = viewModel::dismissPendingInvite,
             containerColor = FinanceTheme.colors.surfaceCard,
@@ -472,7 +507,7 @@ private fun FinanceAppRoot(
                         color = FinanceTheme.colors.textMuted
                     )
                     Text(
-                        text = "Rol asignado: ${if (preview.assignedRole == WorkspaceRole.EDITOR) "Editor (requiere aprobación de Admin)" else "Lector (solo consulta)"}",
+                        text = "Rol asignado: $roleDesc",
                         style = MaterialTheme.typography.bodyMedium,
                         color = FinanceTheme.colors.accentContent
                     )
@@ -490,6 +525,7 @@ private fun FinanceAppRoot(
                         selectedTabIndex = MainTab.DASHBOARD.ordinal
                     },
                     colors = FinanceTheme.filledButtonColors(),
+                    border = FinanceTheme.filledButtonBorder(),
                     shape = FinanceTheme.inputShape
                 ) { Text("Unirme al espacio") }
             },
@@ -664,7 +700,8 @@ private fun CreateWorkspaceDialog(
                     )
                     Switch(
                         checked = isShared,
-                        onCheckedChange = { isShared = it }
+                        onCheckedChange = { isShared = it },
+                        colors = FinanceTheme.switchColors()
                     )
                 }
             }
@@ -674,6 +711,7 @@ private fun CreateWorkspaceDialog(
                 onClick = { onConfirm(name, selectedCurrency, isShared) },
                 enabled = name.trim().isNotEmpty(),
                 colors = FinanceTheme.filledButtonColors(),
+                border = FinanceTheme.filledButtonBorder(),
                 shape = FinanceTheme.inputShape
             ) {
                 Text("Crear")

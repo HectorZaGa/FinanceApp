@@ -22,10 +22,6 @@ class LocalPreferencesStore(context: Context) {
     private val _activeWorkspaceId = MutableStateFlow(prefs.getString(KEY_ACTIVE_WORKSPACE_ID, null))
     val activeWorkspaceId: StateFlow<String?> = _activeWorkspaceId.asStateFlow()
 
-    /**
-     * Permite simular otro miembro local del espacio (Editor / Lector) durante el desarrollo/pruebas.
-     * Si es null, se usa el perfil principal del dispositivo.
-     */
     private val _activeActorOverrideUserId = MutableStateFlow<String?>(null)
     val activeActorOverrideUserId: StateFlow<String?> = _activeActorOverrideUserId.asStateFlow()
 
@@ -46,11 +42,30 @@ class LocalPreferencesStore(context: Context) {
     }
 
     private fun loadThemePreferences(): AppThemePreferences {
-        val modeName = prefs.getString(KEY_THEME_MODE, ThemeMode.DARK.name)
-        val mode = runCatching { ThemeMode.valueOf(modeName ?: ThemeMode.DARK.name) }
-            .getOrDefault(ThemeMode.DARK)
-        val accentHex = prefs.getString(KEY_ACCENT_HEX, null)
-        return AppThemePreferences(themeMode = mode, customAccentHex = accentHex)
+        val rawMode = prefs.getString(KEY_THEME_MODE, ThemeMode.DARK.name) ?: ThemeMode.DARK.name
+        // Compatibilidad con versiones previas que guardaban "OLED" como ThemeMode
+        val migratedPureBlack = rawMode == "OLED"
+        val mode = when (rawMode) {
+            "OLED" -> ThemeMode.DARK
+            else -> runCatching { ThemeMode.valueOf(rawMode) }.getOrDefault(ThemeMode.DARK)
+        }
+        val pureBlack = prefs.getBoolean(KEY_PURE_BLACK, migratedPureBlack)
+        val dynamicColors = prefs.getBoolean(KEY_DYNAMIC_COLORS, false)
+        val accentHex = prefs.getString(KEY_ACCENT_HEX, null)?.takeIf { it.isNotBlank() } ?: "#3B82F6"
+        val adaptiveContrast = prefs.getBoolean(KEY_ADAPTIVE_CONTRAST, true)
+        val recentRaw = prefs.getString(KEY_RECENT_COLORS, null).orEmpty()
+        val recents = recentRaw.split(",").map { it.trim() }.filter { it.startsWith("#") && it.length == 7 }
+        val language = prefs.getString(KEY_LANGUAGE, "system")?.takeIf { it.isNotBlank() } ?: "system"
+
+        return AppThemePreferences(
+            themeMode = mode,
+            pureBlackBackground = pureBlack,
+            dynamicColors = dynamicColors,
+            accentHex = accentHex,
+            adaptiveAccentContrast = adaptiveContrast,
+            recentColors = recents,
+            language = language
+        )
     }
 
     fun updateDisplayName(newName: String) {
@@ -59,9 +74,18 @@ class LocalPreferencesStore(context: Context) {
         _userProfile.value = _userProfile.value.copy(displayName = trimmed)
     }
 
-    fun updateThemeMode(mode: ThemeMode) {
-        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
-        _themePreferences.value = _themePreferences.value.copy(themeMode = mode)
+    fun updateThemePreferences(transform: (AppThemePreferences) -> AppThemePreferences) {
+        val updated = transform(_themePreferences.value)
+        prefs.edit()
+            .putString(KEY_THEME_MODE, updated.themeMode.name)
+            .putBoolean(KEY_PURE_BLACK, updated.pureBlackBackground)
+            .putBoolean(KEY_DYNAMIC_COLORS, updated.dynamicColors)
+            .putString(KEY_ACCENT_HEX, updated.accentHex)
+            .putBoolean(KEY_ADAPTIVE_CONTRAST, updated.adaptiveAccentContrast)
+            .putString(KEY_RECENT_COLORS, updated.recentColors.joinToString(","))
+            .putString(KEY_LANGUAGE, updated.language)
+            .apply()
+        _themePreferences.value = updated
     }
 
     fun setActiveWorkspaceId(workspaceId: String) {
@@ -86,7 +110,12 @@ class LocalPreferencesStore(context: Context) {
         private const val KEY_USER_ID = "local_user_id"
         private const val KEY_DISPLAY_NAME = "local_display_name"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_PURE_BLACK = "pure_black_background"
+        private const val KEY_DYNAMIC_COLORS = "dynamic_colors"
         private const val KEY_ACCENT_HEX = "accent_hex"
+        private const val KEY_ADAPTIVE_CONTRAST = "adaptive_accent_contrast"
+        private const val KEY_RECENT_COLORS = "recent_accent_colors"
+        private const val KEY_LANGUAGE = "app_language"
         private const val KEY_ACTIVE_WORKSPACE_ID = "active_workspace_id"
         private const val KEY_WORKER_BASE_URL = "worker_base_url"
     }

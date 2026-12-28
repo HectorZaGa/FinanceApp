@@ -13,6 +13,7 @@ import com.hectorzaga.financeapp.data.local.entity.RecurringTemplateEntity
 import com.hectorzaga.financeapp.data.local.entity.TransactionEntity
 import com.hectorzaga.financeapp.data.local.entity.WorkspaceEntity
 import com.hectorzaga.financeapp.data.local.entity.WorkspaceMemberEntity
+import com.hectorzaga.financeapp.data.local.entity.WorkspacePeriodEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -55,6 +56,22 @@ interface FinanceDao {
 
     @Query("DELETE FROM workspace_members WHERE workspaceId = :workspaceId AND userId = :userId")
     suspend fun deleteMember(workspaceId: String, userId: String)
+
+    // Workspace monthly periods
+    @Query("SELECT * FROM workspace_periods WHERE workspaceId = :workspaceId ORDER BY year ASC, month ASC")
+    fun observeWorkspacePeriods(workspaceId: String): Flow<List<WorkspacePeriodEntity>>
+
+    @Query("SELECT * FROM workspace_periods WHERE workspaceId = :workspaceId ORDER BY year ASC, month ASC")
+    suspend fun getWorkspacePeriodsOnce(workspaceId: String): List<WorkspacePeriodEntity>
+
+    @Query("SELECT COUNT(*) FROM workspace_periods WHERE workspaceId = :workspaceId")
+    suspend fun countWorkspacePeriods(workspaceId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertWorkspacePeriodIgnore(period: WorkspacePeriodEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertWorkspacePeriods(periods: List<WorkspacePeriodEntity>)
 
     // Categories
     @Query("SELECT * FROM categories WHERE workspaceId = :workspaceId ORDER BY type ASC, isActive DESC, name ASC")

@@ -168,7 +168,7 @@ object FinanceAnalytics {
             (it.expectedAmountCents - it.paidAmountCents).coerceAtLeast(0L)
         }
 
-        val evolution = (5 downTo 0).map { offset ->
+        val evolution = (0..5).map { offset ->
             val ym = month.minusMonths(offset.toLong())
             val s = ym.atDay(1).toEpochDay()
             val e = ym.atEndOfMonth().toEpochDay()

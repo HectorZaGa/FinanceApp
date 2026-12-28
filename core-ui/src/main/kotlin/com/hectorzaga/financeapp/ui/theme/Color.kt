@@ -66,6 +66,7 @@ data class FinanceCustomColors(
     val accentOutline: Color = ElectricBlue,
     val hasLowSurfaceContrast: Boolean = false,
     val isDarkTheme: Boolean = true,
+    val isDynamic: Boolean = false,
     val positive: Color = PositiveGreen,
     val positiveSoft: Color = PositiveGreenSoft,
     val pending: Color = PendingAmber,

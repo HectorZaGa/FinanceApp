@@ -55,3 +55,11 @@ val FinanceTypography = Typography(
         letterSpacing = 0.2.sp
     )
 )
+
+val MonoSmall = TextStyle(
+    fontFamily = FontFamily.Monospace,
+    fontWeight = FontWeight.Normal,
+    fontSize = 12.sp,
+    lineHeight = 16.sp,
+    letterSpacing = 0.3.sp
+)

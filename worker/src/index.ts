@@ -60,7 +60,7 @@ interface StoredInvite {
   workspaceId: string;
   workspaceName: string;
   currency: string;
-  assignedRole: "EDITOR" | "VIEWER";
+  assignedRole: "ADMIN" | "EDITOR" | "VIEWER";
   hostUserId: string;
   hostDisplayName: string;
   createdAtMillis: number;
@@ -227,7 +227,7 @@ export default {
     if (request.method === "POST" && path === "/api/invites") {
       const body = (await request.json().catch(() => null)) as {
         code?: string;
-        assignedRole?: "EDITOR" | "VIEWER";
+        assignedRole?: "ADMIN" | "EDITOR" | "VIEWER";
         hostUserId?: string;
         hostDisplayName?: string;
         snapshot?: WorkspaceSnapshot;
@@ -240,11 +240,17 @@ export default {
       const code = normalizeCode(
         body.code || crypto.randomUUID().replace(/-/g, "").slice(0, 8)
       );
+      const normalizedRole: "ADMIN" | "EDITOR" | "VIEWER" =
+        body.assignedRole === "ADMIN"
+          ? "ADMIN"
+          : body.assignedRole === "VIEWER"
+            ? "VIEWER"
+            : "EDITOR";
       const id = env.WORKSPACES.idFromName(code);
       const stub = env.WORKSPACES.get(id);
       return stub.createOrRefreshInvite(
         code,
-        body.assignedRole === "VIEWER" ? "VIEWER" : "EDITOR",
+        normalizedRole,
         body.hostUserId,
         body.hostDisplayName || "Admin",
         body.snapshot,
@@ -297,7 +303,7 @@ export class WorkspaceHub extends DurableObject<Env> {
 
   async createOrRefreshInvite(
     code: string,
-    assignedRole: "EDITOR" | "VIEWER",
+    assignedRole: "ADMIN" | "EDITOR" | "VIEWER",
     hostUserId: string,
     hostDisplayName: string,
     incomingSnapshot: WorkspaceSnapshot,

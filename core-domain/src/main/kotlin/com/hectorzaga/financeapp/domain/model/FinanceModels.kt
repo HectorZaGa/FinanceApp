@@ -85,10 +85,9 @@ enum class OccurrenceStatus {
 
 @Serializable
 enum class ThemeMode {
-    DARK,
-    OLED,
+    SYSTEM,
     LIGHT,
-    SYSTEM
+    DARK
 }
 
 @Serializable
@@ -100,7 +99,12 @@ data class LocalUserProfile(
 @Serializable
 data class AppThemePreferences(
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val customAccentHex: String? = null
+    val pureBlackBackground: Boolean = false,
+    val dynamicColors: Boolean = false,
+    val accentHex: String = "#3B82F6",
+    val adaptiveAccentContrast: Boolean = true,
+    val recentColors: List<String> = emptyList(),
+    val language: String = "system"
 )
 
 @Serializable
@@ -114,6 +118,17 @@ data class Workspace(
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 )
+
+@Serializable
+data class WorkspacePeriod(
+    val workspaceId: String,
+    val year: Int,
+    val month: Int,
+    val createdAtMillis: Long
+) {
+    val periodKey: String
+        get() = String.format(Locale.US, "%04d-%02d", year, month)
+}
 
 @Serializable
 data class WorkspaceMember(

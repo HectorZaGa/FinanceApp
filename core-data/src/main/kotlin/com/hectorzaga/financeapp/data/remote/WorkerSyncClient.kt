@@ -42,7 +42,7 @@ class WorkerSyncClient {
     ): Result<InviteLinkResult> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanBase = normalizeBaseUrl(baseUrl)
-            val roleStr = if (assignedRole == WorkspaceRole.VIEWER) "VIEWER" else "EDITOR"
+            val roleStr = assignedRole.name
             val req = CreateInviteRequest(
                 code = existingCode?.takeIf { it.isNotBlank() },
                 assignedRole = roleStr,
