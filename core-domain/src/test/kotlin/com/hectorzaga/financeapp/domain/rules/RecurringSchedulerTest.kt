@@ -80,6 +80,20 @@ class RecurringSchedulerTest {
     }
 
     @Test
+    fun `biweekly template with two days generates both dates clamped to month length`() {
+        val tpl = baseTemplate(
+            frequency = RecurringFrequency.BIWEEKLY,
+            startDate = LocalDate.of(2026, 1, 1),
+            dueDay = 15
+        ).copy(secondDueDayOfMonth = 30)
+
+        val feb = RecurringScheduler.computeOccurrencesForMonth(tpl, YearMonth.of(2026, 2))
+        assertEquals(2, feb.size)
+        assertEquals("2026-02-15", feb[0].periodKey)
+        assertEquals("2026-02-28", feb[1].periodKey)
+    }
+
+    @Test
     fun `inactive template generates no occurrences`() {
         val tpl = baseTemplate(
             frequency = RecurringFrequency.MONTHLY,

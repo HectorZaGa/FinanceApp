@@ -771,6 +771,8 @@ class LocalFinanceRepository(
         startDateEpochDay: Long,
         endDateEpochDay: Long?,
         dueDayOfMonth: Int,
+        secondDueDayOfMonth: Int?,
+        lateFeeCents: Long,
         responsibleUserId: String?,
         notes: String,
         actorId: String,
@@ -778,11 +780,15 @@ class LocalFinanceRepository(
     ): RecurringTemplate {
         FinanceRules.requirePositiveAmountCents(expectedAmountCents)
         val trimmedName = name.trim()
-        require(trimmedName.isNotEmpty()) { "El nombre del gasto recurrente es obligatorio." }
+        require(trimmedName.isNotEmpty()) { "El nombre del compromiso recurrente es obligatorio." }
         if (frequency == RecurringFrequency.CUSTOM) {
             require((customIntervalDays ?: 0) > 0) { "Indica un intervalo válido en días." }
         }
         val now = System.currentTimeMillis()
+        val normalizedSecondDay = if (frequency == RecurringFrequency.BIWEEKLY) {
+            secondDueDayOfMonth?.coerceIn(1, 31)
+        } else null
+        val normalizedLateFee = if (type == TransactionType.EXPENSE) lateFeeCents.coerceAtLeast(0L) else 0L
         val entity = RecurringTemplateEntity(
             id = UUID.randomUUID().toString(),
             workspaceId = workspaceId,
@@ -796,6 +802,8 @@ class LocalFinanceRepository(
             startDateEpochDay = startDateEpochDay,
             endDateEpochDay = endDateEpochDay,
             dueDayOfMonth = dueDayOfMonth.coerceIn(1, 31),
+            secondDueDayOfMonth = normalizedSecondDay,
+            lateFeeCents = normalizedLateFee,
             responsibleUserId = responsibleUserId,
             isActive = true,
             notes = notes.trim(),
@@ -832,6 +840,8 @@ class LocalFinanceRepository(
         customIntervalDays: Int?,
         endDateEpochDay: Long?,
         dueDayOfMonth: Int,
+        secondDueDayOfMonth: Int?,
+        lateFeeCents: Long,
         responsibleUserId: String?,
         isActive: Boolean,
         notes: String,
@@ -842,8 +852,14 @@ class LocalFinanceRepository(
         FinanceRules.requirePositiveAmountCents(expectedAmountCents)
         val existing = dao.getRecurringTemplateById(templateId) ?: return
         val trimmedName = name.trim()
-        require(trimmedName.isNotEmpty()) { "El nombre del gasto recurrente es obligatorio." }
+        require(trimmedName.isNotEmpty()) { "El nombre del compromiso recurrente es obligatorio." }
         val now = System.currentTimeMillis()
+        val normalizedSecondDay = if (frequency == RecurringFrequency.BIWEEKLY) {
+            secondDueDayOfMonth?.coerceIn(1, 31)
+        } else null
+        val normalizedLateFee = if (existing.type == TransactionType.EXPENSE.name) {
+            lateFeeCents.coerceAtLeast(0L)
+        } else 0L
         database.withTransaction {
             dao.updateRecurringTemplate(
                 templateId = templateId,
@@ -855,6 +871,8 @@ class LocalFinanceRepository(
                 customIntervalDays = if (frequency == RecurringFrequency.CUSTOM) customIntervalDays else null,
                 endDateEpochDay = endDateEpochDay,
                 dueDayOfMonth = dueDayOfMonth.coerceIn(1, 31),
+                secondDueDayOfMonth = normalizedSecondDay,
+                lateFeeCents = normalizedLateFee,
                 responsibleUserId = responsibleUserId,
                 isActive = isActive,
                 notes = notes.trim(),
@@ -952,6 +970,7 @@ class LocalFinanceRepository(
     override suspend fun recordOccurrencePayment(
         occurrenceId: String,
         amountCents: Long,
+        lateFeeCents: Long,
         paidOnEpochDay: Long,
         paymentMethodId: String,
         notes: String,
@@ -960,6 +979,7 @@ class LocalFinanceRepository(
         actorRole: WorkspaceRole
     ): OccurrencePayment {
         FinanceRules.requirePositiveAmountCents(amountCents)
+        val safeLateFee = lateFeeCents.coerceAtLeast(0L)
         val initialStatus = FinanceRules.resolveInitialApprovalStatus(actorRole)
         val now = System.currentTimeMillis()
 
@@ -971,6 +991,19 @@ class LocalFinanceRepository(
             }
             val template = dao.getRecurringTemplateById(occurrence.templateId)
             val txType = template?.type ?: TransactionType.EXPENSE.name
+            val effectiveLateFee = if (txType == TransactionType.EXPENSE.name) safeLateFee else 0L
+            val totalTxCents = amountCents + effectiveLateFee
+            val finalNotes = buildString {
+                if (effectiveLateFee > 0L) {
+                    val feeStr = String.format(java.util.Locale.US, "%.2f", effectiveLateFee / 100.0)
+                    append("Incluye mora: $feeStr")
+                }
+                val trimmed = notes.trim()
+                if (trimmed.isNotEmpty()) {
+                    if (isNotEmpty()) append(" · ")
+                    append(trimmed)
+                }
+            }
 
             val txId = UUID.randomUUID().toString()
             val txEntity = TransactionEntity(
@@ -978,11 +1011,11 @@ class LocalFinanceRepository(
                 workspaceId = occurrence.workspaceId,
                 type = txType,
                 description = "${occurrence.titleSnapshot} (${occurrence.periodKey})",
-                amountCents = amountCents,
+                amountCents = totalTxCents,
                 occurredOnEpochDay = paidOnEpochDay,
                 categoryId = occurrence.categoryId,
                 paymentMethodId = paymentMethodId,
-                notes = notes.trim(),
+                notes = finalNotes,
                 recurringOccurrenceId = occurrence.id,
                 createdBy = actorId,
                 createdByName = actorName,
@@ -1010,9 +1043,10 @@ class LocalFinanceRepository(
                 occurrenceId = occurrence.id,
                 transactionId = txId,
                 amountCents = amountCents,
+                lateFeeCents = effectiveLateFee,
                 paidOnEpochDay = paidOnEpochDay,
                 paymentMethodId = paymentMethodId,
-                notes = notes.trim(),
+                notes = finalNotes,
                 createdBy = actorId,
                 approvalStatus = initialStatus.name,
                 createdAtMillis = now
@@ -1264,6 +1298,8 @@ class LocalFinanceRepository(
                             startDateEpochDay = t.startDateEpochDay,
                             endDateEpochDay = t.endDateEpochDay,
                             dueDayOfMonth = t.dueDayOfMonth,
+                            secondDueDayOfMonth = t.secondDueDayOfMonth,
+                            lateFeeCents = t.lateFeeCents,
                             responsibleUserId = t.responsibleUserId,
                             isActive = t.isActive,
                             notes = t.notes,
@@ -1333,6 +1369,7 @@ class LocalFinanceRepository(
                             occurrenceId = p.occurrenceId,
                             transactionId = p.transactionId,
                             amountCents = p.amountCents,
+                            lateFeeCents = p.lateFeeCents,
                             paidOnEpochDay = p.paidOnEpochDay,
                             paymentMethodId = p.paymentMethodId,
                             notes = p.notes,
@@ -1547,6 +1584,8 @@ private fun RecurringTemplateEntity.toDomain() = RecurringTemplate(
     startDateEpochDay = startDateEpochDay,
     endDateEpochDay = endDateEpochDay,
     dueDayOfMonth = dueDayOfMonth,
+    secondDueDayOfMonth = secondDueDayOfMonth,
+    lateFeeCents = lateFeeCents,
     responsibleUserId = responsibleUserId,
     isActive = isActive,
     notes = notes,
@@ -1577,6 +1616,7 @@ private fun OccurrencePaymentEntity.toDomain() = OccurrencePayment(
     occurrenceId = occurrenceId,
     transactionId = transactionId,
     amountCents = amountCents,
+    lateFeeCents = lateFeeCents,
     paidOnEpochDay = paidOnEpochDay,
     paymentMethodId = paymentMethodId,
     notes = notes,

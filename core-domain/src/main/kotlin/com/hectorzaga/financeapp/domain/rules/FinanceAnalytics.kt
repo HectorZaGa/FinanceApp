@@ -4,6 +4,7 @@ import com.hectorzaga.financeapp.domain.model.ApprovalStatus
 import com.hectorzaga.financeapp.domain.model.Category
 import com.hectorzaga.financeapp.domain.model.OccurrenceStatus
 import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
+import com.hectorzaga.financeapp.domain.model.RecurringTemplate
 import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import java.time.LocalDate
@@ -48,10 +49,14 @@ data class CategoryBreakdownItem(
 data class DashboardSummary(
     val month: YearMonth,
     val incomeCents: Long,
+    val realIncomeCents: Long,
+    val pendingRecurringIncomeCents: Long,
     val paidExpenseCents: Long,
+    val committedExpenseCents: Long,
     val netBalanceCents: Long,
     val pendingRecurringCents: Long,
     val overdueRecurringCents: Long,
+    val estimatedLateFeesCents: Long,
     val totalRecurringExpectedCents: Long,
     val overdueCount: Int,
     val monthlyEvolution: List<MonthlyPoint>,
@@ -130,11 +135,13 @@ object FinanceAnalytics {
         occurrences: List<RecurringOccurrence>,
         categories: List<Category>,
         todayEpochDay: Long,
+        templates: List<RecurringTemplate> = emptyList(),
         filterAuthorId: String? = null,
         filterCategoryId: String? = null
     ): DashboardSummary {
         val monthStart = month.atDay(1).toEpochDay()
         val monthEnd = month.atEndOfMonth().toEpochDay()
+        val templatesById = templates.associateBy { it.id }
 
         val approvedFiltered = transactions.filter { tx ->
             tx.approvalStatus == ApprovalStatus.APPROVED &&
@@ -143,7 +150,7 @@ object FinanceAnalytics {
         }
 
         val monthTx = approvedFiltered.filter { it.occurredOnEpochDay in monthStart..monthEnd }
-        val incomeCents = monthTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
+        val realIncomeCents = monthTx.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
         val paidExpenseCents = monthTx.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents }
 
         val prevMonth = month.minusMonths(1)
@@ -159,24 +166,49 @@ object FinanceAnalytics {
                 (filterCategoryId == null || occ.categoryId == filterCategoryId)
         }
         val monthOccurrences = filteredOccurrences.filter { it.dueDateEpochDay in monthStart..monthEnd }
-        val totalRecurringExpectedCents = monthOccurrences.sumOf { it.expectedAmountCents }
-        val pendingRecurringCents = monthOccurrences.sumOf {
+
+        val incomeMonthOccurrences = monthOccurrences.filter {
+            templatesById[it.templateId]?.type == TransactionType.INCOME
+        }
+        val expenseMonthOccurrences = monthOccurrences.filter {
+            templatesById[it.templateId]?.type != TransactionType.INCOME
+        }
+
+        val pendingRecurringIncomeCents = incomeMonthOccurrences.sumOf {
             (it.expectedAmountCents - it.paidAmountCents).coerceAtLeast(0L)
         }
-        val overdueOccurrences = monthOccurrences.filter { it.isOverdue(todayEpochDay) }
-        val overdueRecurringCents = overdueOccurrences.sumOf {
+        val totalRecurringExpectedCents = expenseMonthOccurrences.sumOf { it.expectedAmountCents }
+        val pendingRecurringExpenseCents = expenseMonthOccurrences.sumOf {
             (it.expectedAmountCents - it.paidAmountCents).coerceAtLeast(0L)
         }
+        val overdueExpenseOccurrences = expenseMonthOccurrences.filter { it.isOverdue(todayEpochDay) }
+        val overdueRecurringCents = overdueExpenseOccurrences.sumOf {
+            (it.expectedAmountCents - it.paidAmountCents).coerceAtLeast(0L)
+        }
+        val estimatedLateFeesCents = overdueExpenseOccurrences.sumOf { occ ->
+            templatesById[occ.templateId]?.lateFeeCents?.coerceAtLeast(0L) ?: 0L
+        }
+
+        // Reflejo automático de fijos en el Resumen sin duplicar lo que ya se confirmó en transactions
+        val totalIncomeCents = realIncomeCents + pendingRecurringIncomeCents
+        val committedExpenseCents = paidExpenseCents + pendingRecurringExpenseCents
 
         val evolution = (0..5).map { offset ->
             val ym = month.minusMonths(offset.toLong())
             val s = ym.atDay(1).toEpochDay()
             val e = ym.atEndOfMonth().toEpochDay()
             val slice = approvedFiltered.filter { it.occurredOnEpochDay in s..e }
+            val ymOccs = filteredOccurrences.filter { it.dueDateEpochDay in s..e }
+            val ymPendingInc = ymOccs
+                .filter { templatesById[it.templateId]?.type == TransactionType.INCOME }
+                .sumOf { (it.expectedAmountCents - it.paidAmountCents).coerceAtLeast(0L) }
+            val ymPendingExp = ymOccs
+                .filter { templatesById[it.templateId]?.type != TransactionType.INCOME }
+                .sumOf { (it.expectedAmountCents - it.paidAmountCents).coerceAtLeast(0L) }
             MonthlyPoint(
                 yearMonth = ym,
-                incomeCents = slice.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
-                expenseCents = slice.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents }
+                incomeCents = slice.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents } + ymPendingInc,
+                expenseCents = slice.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents } + ymPendingExp
             )
         }
 
@@ -197,13 +229,17 @@ object FinanceAnalytics {
 
         return DashboardSummary(
             month = month,
-            incomeCents = incomeCents,
+            incomeCents = totalIncomeCents,
+            realIncomeCents = realIncomeCents,
+            pendingRecurringIncomeCents = pendingRecurringIncomeCents,
             paidExpenseCents = paidExpenseCents,
-            netBalanceCents = incomeCents - paidExpenseCents,
-            pendingRecurringCents = pendingRecurringCents,
+            committedExpenseCents = committedExpenseCents,
+            netBalanceCents = totalIncomeCents - committedExpenseCents,
+            pendingRecurringCents = pendingRecurringExpenseCents,
             overdueRecurringCents = overdueRecurringCents,
+            estimatedLateFeesCents = estimatedLateFeesCents,
             totalRecurringExpectedCents = totalRecurringExpectedCents,
-            overdueCount = overdueOccurrences.size,
+            overdueCount = overdueExpenseOccurrences.size,
             monthlyEvolution = evolution,
             expenseByCategory = expenseByCategory,
             recentTransactions = recentTx,

@@ -23,6 +23,9 @@ interface FinanceDao {
     @Query("SELECT * FROM workspaces ORDER BY createdAtMillis ASC")
     fun observeWorkspaces(): Flow<List<WorkspaceEntity>>
 
+    @Query("SELECT * FROM workspaces ORDER BY createdAtMillis ASC")
+    suspend fun getAllWorkspacesOnce(): List<WorkspaceEntity>
+
     @Query("SELECT * FROM workspaces ORDER BY createdAtMillis ASC LIMIT 1")
     suspend fun getFirstWorkspace(): WorkspaceEntity?
 
@@ -234,6 +237,8 @@ interface FinanceDao {
             customIntervalDays = :customIntervalDays,
             endDateEpochDay = :endDateEpochDay,
             dueDayOfMonth = :dueDayOfMonth,
+            secondDueDayOfMonth = :secondDueDayOfMonth,
+            lateFeeCents = :lateFeeCents,
             responsibleUserId = :responsibleUserId,
             isActive = :isActive,
             notes = :notes,
@@ -251,11 +256,19 @@ interface FinanceDao {
         customIntervalDays: Int?,
         endDateEpochDay: Long?,
         dueDayOfMonth: Int,
+        secondDueDayOfMonth: Int?,
+        lateFeeCents: Long,
         responsibleUserId: String?,
         isActive: Boolean,
         notes: String,
         updatedAtMillis: Long
     )
+
+    @Query("SELECT * FROM recurring_templates")
+    suspend fun getAllRecurringTemplatesOnce(): List<RecurringTemplateEntity>
+
+    @Query("SELECT * FROM recurring_occurrences WHERE status IN ('PENDING', 'PARTIAL')")
+    suspend fun getAllOpenOccurrencesOnce(): List<RecurringOccurrenceEntity>
 
     @Query("UPDATE recurring_templates SET isActive = :isActive, updatedAtMillis = :updatedAtMillis WHERE id = :templateId")
     suspend fun setRecurringTemplateActive(templateId: String, isActive: Boolean, updatedAtMillis: Long)

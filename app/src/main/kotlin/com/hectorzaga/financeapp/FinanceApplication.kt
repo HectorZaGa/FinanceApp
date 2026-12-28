@@ -6,6 +6,7 @@ import com.hectorzaga.financeapp.data.preferences.LocalPreferencesStore
 import com.hectorzaga.financeapp.data.remote.WorkerSyncClient
 import com.hectorzaga.financeapp.data.repository.LocalFinanceRepository
 import com.hectorzaga.financeapp.domain.repository.FinanceRepository
+import com.hectorzaga.financeapp.notifications.RecurringReminderScheduler
 
 class FinanceApplication : Application() {
 
@@ -27,5 +28,6 @@ class FinanceApplication : Application() {
         preferences = LocalPreferencesStore(this)
         repository = LocalFinanceRepository(database)
         syncClient = WorkerSyncClient()
+        RecurringReminderScheduler.scheduleDaily(this)
     }
 }

@@ -38,11 +38,46 @@ object RecurringScheduler {
             RecurringFrequency.SEMIANNUAL -> computeMonthInterval(template, startDate, endDate, targetMonth, 6)
             RecurringFrequency.ANNUAL -> computeMonthInterval(template, startDate, endDate, targetMonth, 12)
             RecurringFrequency.WEEKLY -> computeDayInterval(startDate, endDate, monthStart, monthEnd, 7L)
-            RecurringFrequency.BIWEEKLY -> computeDayInterval(startDate, endDate, monthStart, monthEnd, 14L)
+            RecurringFrequency.BIWEEKLY -> {
+                val secondDay = template.secondDueDayOfMonth
+                if (secondDay != null) {
+                    computeTwoDaysPerMonth(
+                        day1 = template.dueDayOfMonth,
+                        day2 = secondDay,
+                        startDate = startDate,
+                        endDate = endDate,
+                        targetMonth = targetMonth
+                    )
+                } else {
+                    computeDayInterval(startDate, endDate, monthStart, monthEnd, 14L)
+                }
+            }
             RecurringFrequency.CUSTOM -> {
                 val interval = (template.customIntervalDays ?: 30).coerceAtLeast(1).toLong()
                 computeDayInterval(startDate, endDate, monthStart, monthEnd, interval)
             }
+        }
+    }
+
+    private fun computeTwoDaysPerMonth(
+        day1: Int,
+        day2: Int,
+        startDate: LocalDate,
+        endDate: LocalDate?,
+        targetMonth: YearMonth
+    ): List<ScheduledOccurrenceSpec> {
+        val dates = listOf(day1, day2)
+            .map { d -> FinanceRules.computeDueDateForMonth(targetMonth.year, targetMonth.monthValue, d) }
+            .distinct()
+            .sorted()
+            .filter { d ->
+                !d.isBefore(startDate) && (endDate == null || !d.isAfter(endDate))
+            }
+        return dates.map { d ->
+            ScheduledOccurrenceSpec(
+                periodKey = d.toString(),
+                dueDateEpochDay = d.toEpochDay()
+            )
         }
     }
 
@@ -94,7 +129,7 @@ object RecurringScheduler {
         while (!cursor.isAfter(monthEnd)) {
             if (endDate != null && cursor.isAfter(endDate)) break
             results += ScheduledOccurrenceSpec(
-                periodKey = cursor.toString(), // YYYY-MM-DD
+                periodKey = cursor.toString(),
                 dueDateEpochDay = cursor.toEpochDay()
             )
             cursor = cursor.plusDays(stepDays)

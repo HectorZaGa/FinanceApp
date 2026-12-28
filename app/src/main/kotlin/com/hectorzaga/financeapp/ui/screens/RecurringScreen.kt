@@ -100,6 +100,8 @@ fun RecurringScreen(
         startDateEpochDay: Long,
         endDateEpochDay: Long?,
         dueDayOfMonth: Int,
+        secondDueDayOfMonth: Int?,
+        lateFeeCents: Long,
         responsibleUserId: String?,
         notes: String,
         visibleMonth: YearMonth
@@ -114,6 +116,8 @@ fun RecurringScreen(
         customIntervalDays: Int?,
         endDateEpochDay: Long?,
         dueDayOfMonth: Int,
+        secondDueDayOfMonth: Int?,
+        lateFeeCents: Long,
         responsibleUserId: String?,
         isActive: Boolean,
         notes: String,
@@ -124,6 +128,7 @@ fun RecurringScreen(
     onRecordPayment: (
         occurrenceId: String,
         amountCents: Long,
+        lateFeeCents: Long,
         paidOnEpochDay: Long,
         paymentMethodId: String,
         notes: String
@@ -309,11 +314,16 @@ fun RecurringScreen(
                 } else {
                     items(monthOccurrences, key = { it.id }) { occ ->
                         val cat = categoriesById[occ.categoryId]
+                        val tpl = templatesById[occ.templateId]
+                        val isIncome = tpl?.type == TransactionType.INCOME
+                        val lateFeeCents = if (!isIncome) (tpl?.lateFeeCents ?: 0L) else 0L
                         val payments = paymentsByOccurrence[occ.id].orEmpty()
                         val pendingApprovalPayments = payments.count { it.approvalStatus == ApprovalStatus.PENDING_APPROVAL }
 
                         OccurrenceRowCard(
                             occurrence = occ,
+                            isIncome = isIncome,
+                            lateFeeCents = lateFeeCents,
                             currency = currency,
                             category = cat,
                             todayEpochDay = todayEpochDay,
@@ -397,11 +407,14 @@ fun RecurringScreen(
             categories = uiState.categories,
             members = uiState.members,
             onDismiss = { showCreateTemplateSheet = false },
-            onSubmitCreate = { type, name, desc, amount, catId, freq, interval, start, end, dueDay, resp, notes ->
-                onCreateTemplate(type, name, desc, amount, catId, freq, interval, start, end, dueDay, resp, notes, visibleMonth)
+            onSubmitCreate = { type, name, desc, amount, catId, freq, interval, start, end, dueDay, secondDay, lateFee, resp, notes ->
+                onCreateTemplate(
+                    type, name, desc, amount, catId, freq, interval, start, end,
+                    dueDay, secondDay, lateFee, resp, notes, visibleMonth
+                )
                 showCreateTemplateSheet = false
             },
-            onSubmitUpdate = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+            onSubmitUpdate = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
         )
     }
 
@@ -412,23 +425,31 @@ fun RecurringScreen(
             members = uiState.members,
             editingTemplate = tpl,
             onDismiss = { editingTemplate = null },
-            onSubmitCreate = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
-            onSubmitUpdate = { id, name, desc, amount, catId, freq, interval, end, dueDay, resp, active, notes, fromEpoch ->
-                onUpdateTemplate(id, name, desc, amount, catId, freq, interval, end, dueDay, resp, active, notes, fromEpoch, visibleMonth)
+            onSubmitCreate = { _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+            onSubmitUpdate = { id, name, desc, amount, catId, freq, interval, end, dueDay, secondDay, lateFee, resp, active, notes, fromEpoch ->
+                onUpdateTemplate(
+                    id, name, desc, amount, catId, freq, interval, end,
+                    dueDay, secondDay, lateFee, resp, active, notes, fromEpoch, visibleMonth
+                )
                 editingTemplate = null
             }
         )
     }
 
     payingOccurrence?.let { occ ->
+        val tpl = templatesById[occ.templateId]
+        val isIncome = tpl?.type == TransactionType.INCOME
+        val defaultLateFee = if (!isIncome) (tpl?.lateFeeCents ?: 0L) else 0L
         RecordPaymentSheet(
             occurrence = occ,
+            isIncome = isIncome,
+            defaultLateFeeCents = defaultLateFee,
             currency = currency,
             paymentMethods = uiState.paymentMethods,
             actorRole = activeMember.role,
             onDismiss = { payingOccurrence = null },
-            onConfirmPayment = { amountCents, paidOn, methodId, notes ->
-                onRecordPayment(occ.id, amountCents, paidOn, methodId, notes)
+            onConfirmPayment = { amountCents, lateFeeCents, paidOn, methodId, notes ->
+                onRecordPayment(occ.id, amountCents, lateFeeCents, paidOn, methodId, notes)
                 payingOccurrence = null
             }
         )
@@ -560,6 +581,8 @@ fun RecurringScreen(
 @Composable
 private fun OccurrenceRowCard(
     occurrence: RecurringOccurrence,
+    isIncome: Boolean,
+    lateFeeCents: Long,
     currency: CurrencyCode,
     category: Category?,
     todayEpochDay: Long,
@@ -576,6 +599,7 @@ private fun OccurrenceRowCard(
     val dueLabel = remember(occurrence.dueDateEpochDay) {
         LocalDate.ofEpochDay(occurrence.dueDateEpochDay).format(dueDateFormatter)
     }
+    val overdue = occurrence.isOverdue(todayEpochDay)
 
     FinanceCard(onClick = onClick) {
         Row(
@@ -607,7 +631,7 @@ private fun OccurrenceRowCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${category?.name ?: "Categoría"} · Vence $dueLabel",
+                    text = "${category?.name ?: "Categoría"} · ${if (isIncome) "Ingreso" else "Vence"} $dueLabel",
                     style = MaterialTheme.typography.labelMedium,
                     color = FinanceTheme.colors.textMuted
                 )
@@ -618,11 +642,20 @@ private fun OccurrenceRowCard(
                     text = currency.formatCents(occurrence.expectedAmountCents),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = FinanceTheme.colors.textPrimary
+                    color = if (isIncome) FinanceTheme.colors.positive else FinanceTheme.colors.textPrimary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 OccurrenceStatusBadge(occurrence = occurrence, todayEpochDay = todayEpochDay)
             }
+        }
+
+        if (overdue && !isIncome && lateFeeCents > 0L) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Mora por atraso configurada: ${currency.formatCents(lateFeeCents)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = FinanceTheme.colors.negative
+            )
         }
 
         if (occurrence.paidAmountCents > 0L && occurrence.status != OccurrenceStatus.CANCELLED) {
@@ -638,7 +671,7 @@ private fun OccurrenceRowCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Pagado: ${currency.formatCents(occurrence.paidAmountCents)} de ${currency.formatCents(occurrence.expectedAmountCents)}",
+                text = "${if (isIncome) "Recibido" else "Pagado"}: ${currency.formatCents(occurrence.paidAmountCents)} de ${currency.formatCents(occurrence.expectedAmountCents)}",
                 style = MaterialTheme.typography.labelMedium,
                 color = FinanceTheme.colors.textMuted
             )
@@ -647,7 +680,7 @@ private fun OccurrenceRowCard(
         if (pendingApprovalCount > 0) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "$pendingApprovalCount pago(s) en espera de aprobación del Admin",
+                text = "$pendingApprovalCount registro(s) en espera de aprobación del Admin",
                 style = MaterialTheme.typography.labelMedium,
                 color = FinanceTheme.colors.pending
             )
@@ -664,7 +697,13 @@ private fun OccurrenceRowCard(
             ) {
                 Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (occurrence.status == OccurrenceStatus.PARTIAL) "Completar pago" else "Registrar pago")
+                val actionLabel = when {
+                    isIncome && occurrence.status == OccurrenceStatus.PARTIAL -> "Completar ingreso"
+                    isIncome -> "Confirmar ingreso"
+                    occurrence.status == OccurrenceStatus.PARTIAL -> "Completar gasto"
+                    else -> "Registrar gasto"
+                }
+                Text(actionLabel)
             }
         }
     }
@@ -712,8 +751,16 @@ private fun TemplateCard(
                     style = MaterialTheme.typography.titleMedium,
                     color = if (template.isActive) FinanceTheme.colors.textPrimary else FinanceTheme.colors.textMuted
                 )
+                val daysText = if (template.frequency == RecurringFrequency.BIWEEKLY && template.secondDueDayOfMonth != null) {
+                    "Días ${template.dueDayOfMonth} y ${template.secondDueDayOfMonth}"
+                } else {
+                    "Día ${template.dueDayOfMonth}"
+                }
+                val lateFeeTag = if (template.type == TransactionType.EXPENSE && template.lateFeeCents > 0L) {
+                    " · Mora ${currency.formatCents(template.lateFeeCents)}"
+                } else ""
                 Text(
-                    text = "${currency.formatCents(template.expectedAmountCents)} · ${template.frequency.label} · Día ${template.dueDayOfMonth}",
+                    text = "${currency.formatCents(template.expectedAmountCents)} · ${template.frequency.label} · $daysText$lateFeeTag",
                     style = MaterialTheme.typography.labelMedium,
                     color = FinanceTheme.colors.textMuted
                 )

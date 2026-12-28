@@ -107,6 +107,7 @@ fun DashboardScreen(
         selectedMonth,
         uiState.transactions,
         uiState.recurringOccurrences,
+        uiState.recurringTemplates,
         uiState.categories,
         todayEpochDay,
         filterAuthorId,
@@ -118,6 +119,7 @@ fun DashboardScreen(
             occurrences = uiState.recurringOccurrences,
             categories = uiState.categories,
             todayEpochDay = todayEpochDay,
+            templates = uiState.recurringTemplates,
             filterAuthorId = filterAuthorId,
             filterCategoryId = filterCategoryId
         )
@@ -271,7 +273,7 @@ fun DashboardScreen(
             }
         }
 
-        // Grid 2x2 de KPIs principales (estilo captura de referencia)
+        // Grid 2x2 de KPIs principales (refleja automáticamente ingresos y gastos fijos del mes)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -282,12 +284,18 @@ fun DashboardScreen(
                         label = "Ingresos del mes",
                         value = currency.formatCents(summary.incomeCents),
                         valueColor = FinanceTheme.colors.positive,
+                        subtitle = if (summary.pendingRecurringIncomeCents > 0L) {
+                            "Fijo por confirmar: ${currency.formatCents(summary.pendingRecurringIncomeCents)}"
+                        } else null,
                         modifier = Modifier.weight(1f)
                     )
                     KpiCard(
-                        label = "Gastos pagados",
-                        value = currency.formatCents(summary.paidExpenseCents),
+                        label = "Gastos del mes",
+                        value = currency.formatCents(summary.committedExpenseCents),
                         valueColor = FinanceTheme.colors.negative,
+                        subtitle = if (summary.pendingRecurringCents > 0L) {
+                            "Pagados: ${currency.formatCents(summary.paidExpenseCents)}"
+                        } else null,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -305,6 +313,9 @@ fun DashboardScreen(
                         label = "Gastos pendientes",
                         value = currency.formatCents(summary.pendingRecurringCents),
                         valueColor = FinanceTheme.colors.pending,
+                        subtitle = if (summary.estimatedLateFeesCents > 0L) {
+                            "Mora est.: ${currency.formatCents(summary.estimatedLateFeesCents)}"
+                        } else null,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -663,7 +674,8 @@ private fun KpiCard(
     label: String,
     value: String,
     valueColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitle: String? = null
 ) {
     FinanceCard(modifier = modifier) {
         Text(
@@ -682,6 +694,16 @@ private fun KpiCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = FinanceTheme.colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

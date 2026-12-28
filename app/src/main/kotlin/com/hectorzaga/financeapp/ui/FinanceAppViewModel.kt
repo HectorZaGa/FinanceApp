@@ -71,7 +71,8 @@ data class FinanceAppUiState(
 class FinanceAppViewModel(
     private val repository: FinanceRepository,
     private val preferences: LocalPreferencesStore,
-    private val syncClient: WorkerSyncClient
+    private val syncClient: WorkerSyncClient,
+    private val onScheduleReminders: () -> Unit = {}
 ) : ViewModel() {
 
     private val backupJson = Json {
@@ -519,6 +520,8 @@ class FinanceAppViewModel(
         startDateEpochDay: Long,
         endDateEpochDay: Long?,
         dueDayOfMonth: Int,
+        secondDueDayOfMonth: Int?,
+        lateFeeCents: Long,
         responsibleUserId: String?,
         notes: String,
         visibleMonth: YearMonth
@@ -530,17 +533,35 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.createRecurringTemplate(
-                    ws.id, type, name, description, expectedAmountCents, categoryId,
-                    frequency, customIntervalDays, startDateEpochDay, endDateEpochDay,
-                    dueDayOfMonth, responsibleUserId, notes, actor.userId, actor.displayName
+                    workspaceId = ws.id,
+                    type = type,
+                    name = name,
+                    description = description,
+                    expectedAmountCents = expectedAmountCents,
+                    categoryId = categoryId,
+                    frequency = frequency,
+                    customIntervalDays = customIntervalDays,
+                    startDateEpochDay = startDateEpochDay,
+                    endDateEpochDay = endDateEpochDay,
+                    dueDayOfMonth = dueDayOfMonth,
+                    secondDueDayOfMonth = secondDueDayOfMonth,
+                    lateFeeCents = lateFeeCents,
+                    responsibleUserId = responsibleUserId,
+                    notes = notes,
+                    actorId = actor.userId,
+                    actorName = actor.displayName
                 )
                 repository.ensureOccurrencesForMonth(ws.id, visibleMonth.year, visibleMonth.monthValue)
                 val nowYm = YearMonth.now()
                 if (nowYm != visibleMonth) {
                     repository.ensureOccurrencesForMonth(ws.id, nowYm.year, nowYm.monthValue)
                 }
-            }.onSuccess { _messages.tryEmit("Gasto recurrente creado") }
-                .onFailure { _messages.tryEmit(it.message ?: "No se pudo crear el gasto recurrente") }
+            }.onSuccess {
+                onScheduleReminders()
+                _messages.tryEmit(
+                    if (type == TransactionType.INCOME) "Ingreso fijo creado" else "Gasto recurrente creado"
+                )
+            }.onFailure { _messages.tryEmit(it.message ?: "No se pudo crear el compromiso recurrente") }
         }
     }
 
@@ -554,6 +575,8 @@ class FinanceAppViewModel(
         customIntervalDays: Int?,
         endDateEpochDay: Long?,
         dueDayOfMonth: Int,
+        secondDueDayOfMonth: Int?,
+        lateFeeCents: Long,
         responsibleUserId: String?,
         isActive: Boolean,
         notes: String,
@@ -567,16 +590,31 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.updateRecurringTemplate(
-                    templateId, name, description, expectedAmountCents, categoryId,
-                    frequency, customIntervalDays, endDateEpochDay, dueDayOfMonth,
-                    responsibleUserId, isActive, notes, applyToPendingFromEpochDay,
-                    actor.userId, actor.displayName
+                    templateId = templateId,
+                    name = name,
+                    description = description,
+                    expectedAmountCents = expectedAmountCents,
+                    categoryId = categoryId,
+                    frequency = frequency,
+                    customIntervalDays = customIntervalDays,
+                    endDateEpochDay = endDateEpochDay,
+                    dueDayOfMonth = dueDayOfMonth,
+                    secondDueDayOfMonth = secondDueDayOfMonth,
+                    lateFeeCents = lateFeeCents,
+                    responsibleUserId = responsibleUserId,
+                    isActive = isActive,
+                    notes = notes,
+                    applyToPendingFromEpochDay = applyToPendingFromEpochDay,
+                    actorId = actor.userId,
+                    actorName = actor.displayName
                 )
                 if (isActive) {
                     repository.ensureOccurrencesForMonth(ws.id, visibleMonth.year, visibleMonth.monthValue)
                 }
-            }.onSuccess { _messages.tryEmit("Plantilla actualizada (historial preservado)") }
-                .onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar la plantilla") }
+            }.onSuccess {
+                onScheduleReminders()
+                _messages.tryEmit("Plantilla actualizada (historial preservado)")
+            }.onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar la plantilla") }
         }
     }
 
@@ -597,6 +635,7 @@ class FinanceAppViewModel(
     fun recordOccurrencePayment(
         occurrenceId: String,
         amountCents: Long,
+        lateFeeCents: Long,
         paidOnEpochDay: Long,
         paymentMethodId: String,
         notes: String
@@ -605,18 +644,25 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.recordOccurrencePayment(
-                    occurrenceId, amountCents, paidOnEpochDay, paymentMethodId, notes,
-                    actor.userId, actor.displayName, actor.role
+                    occurrenceId = occurrenceId,
+                    amountCents = amountCents,
+                    lateFeeCents = lateFeeCents,
+                    paidOnEpochDay = paidOnEpochDay,
+                    paymentMethodId = paymentMethodId,
+                    notes = notes,
+                    actorId = actor.userId,
+                    actorName = actor.displayName,
+                    actorRole = actor.role
                 )
             }.onSuccess { payment ->
                 _messages.tryEmit(
                     if (payment.approvalStatus == ApprovalStatus.PENDING_APPROVAL) {
-                        "Pago enviado para aprobación del Admin"
+                        "Registro enviado para aprobación del Admin"
                     } else {
-                        "Pago registrado correctamente"
+                        "Registro confirmado correctamente"
                     }
                 )
-            }.onFailure { _messages.tryEmit(it.message ?: "No se pudo registrar el pago") }
+            }.onFailure { _messages.tryEmit(it.message ?: "No se pudo registrar el movimiento") }
         }
     }
 
@@ -880,11 +926,12 @@ class FinanceAppViewModel(
         fun factory(
             repository: FinanceRepository,
             preferences: LocalPreferencesStore,
-            syncClient: WorkerSyncClient
+            syncClient: WorkerSyncClient,
+            onScheduleReminders: () -> Unit = {}
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                FinanceAppViewModel(repository, preferences, syncClient) as T
+                FinanceAppViewModel(repository, preferences, syncClient, onScheduleReminders) as T
         }
     }
 }

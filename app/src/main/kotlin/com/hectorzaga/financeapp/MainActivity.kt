@@ -1,6 +1,8 @@
 package com.hectorzaga.financeapp
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +12,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -79,6 +83,7 @@ import com.hectorzaga.financeapp.data.remote.WorkerSyncClient
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
 import com.hectorzaga.financeapp.domain.model.ThemeMode
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.notifications.RecurringReminderScheduler
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
 import com.hectorzaga.financeapp.ui.FinanceAppViewModel
 import com.hectorzaga.financeapp.ui.components.FinanceSlidingNavigationBar
@@ -116,17 +121,33 @@ class MainActivity : ComponentActivity() {
 
     private var pendingDeepLinkCode by mutableStateOf<String?>(null)
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            RecurringReminderScheduler.triggerImmediateCheck(applicationContext)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLocaleHelper.captureSystemLocaleFromConfiguration(resources.configuration)
         enableEdgeToEdge()
         consumeInviteIntent(intent)
+        requestNotificationsIfNeeded()
 
         val app = application as FinanceApplication
 
         setContent {
             val viewModel: FinanceAppViewModel = viewModel(
-                factory = FinanceAppViewModel.factory(app.repository, app.preferences, app.syncClient)
+                factory = FinanceAppViewModel.factory(
+                    repository = app.repository,
+                    preferences = app.preferences,
+                    syncClient = app.syncClient,
+                    onScheduleReminders = {
+                        RecurringReminderScheduler.triggerImmediateCheck(applicationContext)
+                    }
+                )
             )
             val uiState by viewModel.uiState.collectAsState()
 
@@ -193,6 +214,20 @@ class MainActivity : ComponentActivity() {
         val dataString = intent?.dataString ?: return
         val extracted = WorkerSyncClient.extractInviteCode(dataString) ?: return
         pendingDeepLinkCode = extracted
+    }
+
+    private fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                RecurringReminderScheduler.triggerImmediateCheck(applicationContext)
+            }
+        }
     }
 }
 

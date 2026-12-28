@@ -94,7 +94,9 @@ class FinanceAnalyticsTest {
 
         assertEquals(520000L, summary.incomeCents)
         assertEquals(215000L, summary.paidExpenseCents)
-        assertEquals(305000L, summary.netBalanceCents)
+        // 215,000 pagados + 15,000 recurrentes pendientes = 230,000 gastos comprometidos
+        assertEquals(230000L, summary.committedExpenseCents)
+        assertEquals(290000L, summary.netBalanceCents)
         assertEquals(15000L, summary.pendingRecurringCents)
         assertEquals(10000L, summary.overdueRecurringCents)
         assertEquals(1, summary.overdueCount)

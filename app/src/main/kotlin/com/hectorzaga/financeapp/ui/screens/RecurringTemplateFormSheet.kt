@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
@@ -38,6 +39,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +58,7 @@ import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
+import com.hectorzaga.financeapp.ui.components.DayOfMonthPickerDialog
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
 import java.time.Instant
 import java.time.LocalDate
@@ -84,6 +87,8 @@ fun RecurringTemplateFormSheet(
         startDateEpochDay: Long,
         endDateEpochDay: Long?,
         dueDayOfMonth: Int,
+        secondDueDayOfMonth: Int?,
+        lateFeeCents: Long,
         responsibleUserId: String?,
         notes: String
     ) -> Unit,
@@ -97,6 +102,8 @@ fun RecurringTemplateFormSheet(
         customIntervalDays: Int?,
         endDateEpochDay: Long?,
         dueDayOfMonth: Int,
+        secondDueDayOfMonth: Int?,
+        lateFeeCents: Long,
         responsibleUserId: String?,
         isActive: Boolean,
         notes: String,
@@ -120,14 +127,24 @@ fun RecurringTemplateFormSheet(
             } ?: ""
         )
     }
+    var lateFeeText by remember(editingTemplate) {
+        mutableStateOf(
+            editingTemplate?.takeIf { it.lateFeeCents > 0L }?.let {
+                String.format(Locale.US, "%.2f", it.lateFeeCents / 100.0)
+            } ?: ""
+        )
+    }
     var frequency by remember(editingTemplate) {
         mutableStateOf(editingTemplate?.frequency ?: RecurringFrequency.MONTHLY)
     }
     var customIntervalText by remember(editingTemplate) {
         mutableStateOf((editingTemplate?.customIntervalDays ?: 30).toString())
     }
-    var dueDayText by remember(editingTemplate) {
-        mutableStateOf((editingTemplate?.dueDayOfMonth ?: today.dayOfMonth).toString())
+    var dueDayOfMonth by remember(editingTemplate) {
+        mutableIntStateOf(editingTemplate?.dueDayOfMonth ?: today.dayOfMonth)
+    }
+    var secondDueDayOfMonth by remember(editingTemplate) {
+        mutableStateOf(editingTemplate?.secondDueDayOfMonth)
     }
     var startDateEpochDay by remember(editingTemplate) {
         mutableLongStateOf(editingTemplate?.startDateEpochDay ?: today.toEpochDay())
@@ -162,20 +179,54 @@ fun RecurringTemplateFormSheet(
         }
     }
 
+    // Al cambiar a Quincenal, inicializar dos días por defecto (15 y 30) si aún no hay segundo día
+    LaunchedEffect(frequency) {
+        if (frequency == RecurringFrequency.BIWEEKLY && secondDueDayOfMonth == null) {
+            if (dueDayOfMonth == 15) {
+                secondDueDayOfMonth = 30
+            } else {
+                dueDayOfMonth = 15
+                secondDueDayOfMonth = 30
+            }
+        }
+    }
+
+    var showDayPicker by remember { mutableStateOf(false) }
     var pickingStartDate by remember { mutableStateOf(false) }
     var pickingEndDate by remember { mutableStateOf(false) }
 
+    val isIncome = type == TransactionType.INCOME
+    val isBiweekly = frequency == RecurringFrequency.BIWEEKLY
+
     val parsedCents = FinanceRules.parseAmountToCents(amountText)
-    val parsedDueDay = dueDayText.toIntOrNull()?.coerceIn(1, 31)
+    val parsedLateFeeCents = if (lateFeeText.isBlank()) {
+        0L
+    } else {
+        FinanceRules.parseAmountToCents(lateFeeText)
+    }
+    val lateFeeValid = isIncome || parsedLateFeeCents != null
     val parsedInterval = customIntervalText.toIntOrNull()
     val intervalValid = frequency != RecurringFrequency.CUSTOM || (parsedInterval != null && parsedInterval > 0)
     val endAfterStart = endDateEpochDay == null || endDateEpochDay!! >= startDateEpochDay
     val canSave = name.trim().isNotEmpty() &&
         parsedCents != null && parsedCents > 0L &&
+        lateFeeValid &&
         selectedCategoryId.isNotEmpty() &&
-        parsedDueDay != null &&
         intervalValid &&
         endAfterStart
+
+    val dateFieldTitle = when {
+        isBiweekly && isIncome -> "Fechas de ingreso (quincena)"
+        isBiweekly -> "Fechas de vencimiento (quincena)"
+        isIncome -> "Fecha de ingreso"
+        else -> "Fecha de vencimiento"
+    }
+    val dateButtonLabel = if (isBiweekly) {
+        val d2 = secondDueDayOfMonth ?: 30
+        "Días $dueDayOfMonth y $d2 de cada mes"
+    } else {
+        "Día $dueDayOfMonth de cada mes"
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -189,7 +240,11 @@ fun RecurringTemplateFormSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = if (editingTemplate == null) "Registrar gasto recurrente" else "Editar plantilla recurrente",
+                text = when {
+                    editingTemplate != null -> "Editar plantilla recurrente"
+                    isIncome -> "Registrar ingreso fijo"
+                    else -> "Registrar gasto recurrente"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 color = FinanceTheme.colors.textPrimary
             )
@@ -223,55 +278,36 @@ fun RecurringTemplateFormSheet(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Nombre") },
-                placeholder = { Text("Ej. Internet, Alquiler, Netflix") },
+                placeholder = {
+                    Text(if (isIncome) "Ej. Sueldo, Alquiler cobrado" else "Ej. Internet, Alquiler, Netflix")
+                },
                 singleLine = true,
                 shape = FinanceTheme.inputShape,
                 colors = FinanceTheme.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { input ->
-                        if (input.isEmpty() || Regex("^\\d*[.,]?\\d{0,2}$").matches(input)) {
-                            amountText = input
-                        }
-                    },
-                    label = { Text("Importe (${currency.symbol})") },
-                    prefix = {
-                        Text(
-                            text = "${currency.symbol} ",
-                            fontWeight = FontWeight.SemiBold,
-                            color = FinanceTheme.colors.textPrimary
-                        )
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    shape = FinanceTheme.inputShape,
-                    colors = FinanceTheme.outlinedTextFieldColors(),
-                    modifier = Modifier.weight(1.3f)
-                )
-
-                OutlinedTextField(
-                    value = dueDayText,
-                    onValueChange = { input ->
-                        if (input.length <= 2 && input.all { it.isDigit() }) {
-                            dueDayText = input
-                        }
-                    },
-                    label = { Text("Día venc.") },
-                    placeholder = { Text("1-31") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = FinanceTheme.inputShape,
-                    colors = FinanceTheme.outlinedTextFieldColors(),
-                    modifier = Modifier.weight(0.9f)
-                )
-            }
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { input ->
+                    if (input.isEmpty() || Regex("^\\d*[.,]?\\d{0,2}$").matches(input)) {
+                        amountText = input
+                    }
+                },
+                label = { Text("Importe (${currency.symbol})") },
+                prefix = {
+                    Text(
+                        text = "${currency.symbol} ",
+                        fontWeight = FontWeight.SemiBold,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                shape = FinanceTheme.inputShape,
+                colors = FinanceTheme.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // Frecuencia
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -296,6 +332,32 @@ fun RecurringTemplateFormSheet(
                 }
             }
 
+            // Selector visual de día(s) del mes (clickeable, no escrito)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = dateFieldTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = FinanceTheme.colors.textMuted
+                )
+                OutlinedButton(
+                    onClick = { showDayPicker = true },
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarMonth,
+                        contentDescription = null,
+                        tint = FinanceTheme.colors.accentContent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = dateButtonLabel,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                }
+            }
+
             if (frequency == RecurringFrequency.CUSTOM) {
                 OutlinedTextField(
                     value = customIntervalText,
@@ -306,6 +368,35 @@ fun RecurringTemplateFormSheet(
                     },
                     label = { Text("Cada cuántos días") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = FinanceTheme.inputShape,
+                    colors = FinanceTheme.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Casilla de mora por atraso (solo en gastos)
+            if (!isIncome) {
+                OutlinedTextField(
+                    value = lateFeeText,
+                    onValueChange = { input ->
+                        if (input.isEmpty() || Regex("^\\d*[.,]?\\d{0,2}$").matches(input)) {
+                            lateFeeText = input
+                        }
+                    },
+                    label = { Text("Mora por atraso (opcional)") },
+                    placeholder = { Text("0.00") },
+                    prefix = {
+                        Text(
+                            text = "${currency.symbol} ",
+                            fontWeight = FontWeight.SemiBold,
+                            color = FinanceTheme.colors.textPrimary
+                        )
+                    },
+                    supportingText = {
+                        Text("Si vence sin pagarse, se te recordará y sugerirá este monto de mora.")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = FinanceTheme.inputShape,
                     colors = FinanceTheme.outlinedTextFieldColors(),
@@ -495,7 +586,8 @@ fun RecurringTemplateFormSheet(
                     }
                     Switch(
                         checked = applyToFuturePending,
-                        onCheckedChange = { applyToFuturePending = it }
+                        onCheckedChange = { applyToFuturePending = it },
+                        colors = FinanceTheme.switchColors()
                     )
                 }
             }
@@ -514,8 +606,9 @@ fun RecurringTemplateFormSheet(
                 Button(
                     onClick = {
                         val cents = parsedCents ?: return@Button
-                        val dueDay = parsedDueDay ?: return@Button
+                        val lateFee = if (isIncome) 0L else (parsedLateFeeCents ?: 0L)
                         val interval = if (frequency == RecurringFrequency.CUSTOM) parsedInterval else null
+                        val secondDay = if (isBiweekly) (secondDueDayOfMonth ?: 30) else null
                         if (editingTemplate == null) {
                             onSubmitCreate(
                                 type,
@@ -527,7 +620,9 @@ fun RecurringTemplateFormSheet(
                                 interval,
                                 startDateEpochDay,
                                 endDateEpochDay,
-                                dueDay,
+                                dueDayOfMonth,
+                                secondDay,
+                                lateFee,
                                 responsibleUserId,
                                 notes.trim()
                             )
@@ -542,7 +637,9 @@ fun RecurringTemplateFormSheet(
                                 frequency,
                                 interval,
                                 endDateEpochDay,
-                                dueDay,
+                                dueDayOfMonth,
+                                secondDay,
+                                lateFee,
                                 responsibleUserId,
                                 isActive,
                                 notes.trim(),
@@ -564,6 +661,34 @@ fun RecurringTemplateFormSheet(
         }
     }
 
+    if (showDayPicker) {
+        val initialSelection = if (isBiweekly) {
+            listOfNotNull(dueDayOfMonth, secondDueDayOfMonth ?: 30).distinct()
+        } else {
+            listOf(dueDayOfMonth)
+        }
+        DayOfMonthPickerDialog(
+            title = dateFieldTitle,
+            subtitle = if (isBiweekly) {
+                "Selecciona los 2 días del mes en los que ocurre cada quincena."
+            } else if (isIncome) {
+                "Selecciona el día del mes en el que normalmente recibes este ingreso."
+            } else {
+                "Selecciona el día de vencimiento de cada mes (se ajusta en meses cortos)."
+            },
+            initialDays = initialSelection,
+            maxSelections = if (isBiweekly) 2 else 1,
+            onDismiss = { showDayPicker = false },
+            onConfirm = { picked ->
+                if (picked.isNotEmpty()) {
+                    dueDayOfMonth = picked.first()
+                    secondDueDayOfMonth = if (isBiweekly) picked.getOrNull(1) else null
+                }
+                showDayPicker = false
+            }
+        )
+    }
+
     if (pickingStartDate) {
         val initMillis = LocalDate.ofEpochDay(startDateEpochDay)
             .atStartOfDay(ZoneOffset.UTC)
@@ -578,7 +703,9 @@ fun RecurringTemplateFormSheet(
                         state.selectedDateMillis?.let { millis ->
                             val date = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
                             startDateEpochDay = date.toEpochDay()
-                            dueDayText = date.dayOfMonth.toString()
+                            if (!isBiweekly) {
+                                dueDayOfMonth = date.dayOfMonth
+                            }
                         }
                         pickingStartDate = false
                     }

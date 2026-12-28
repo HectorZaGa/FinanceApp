@@ -63,23 +63,34 @@ private val paymentDateFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Lo
 @Composable
 fun RecordPaymentSheet(
     occurrence: RecurringOccurrence,
+    isIncome: Boolean,
+    defaultLateFeeCents: Long,
     currency: CurrencyCode,
     paymentMethods: List<PaymentMethod>,
     actorRole: WorkspaceRole,
     onDismiss: () -> Unit,
     onConfirmPayment: (
         amountCents: Long,
+        lateFeeCents: Long,
         paidOnEpochDay: Long,
         paymentMethodId: String,
         notes: String
     ) -> Unit
 ) {
     val todayEpochDay = remember { LocalDate.now().toEpochDay() }
+    val isOverdue = remember(occurrence, todayEpochDay) { occurrence.isOverdue(todayEpochDay) }
     val remainingCents = (occurrence.expectedAmountCents - occurrence.paidAmountCents).coerceAtLeast(0L)
     val defaultAmountCents = if (remainingCents > 0L) remainingCents else occurrence.expectedAmountCents
 
     var amountText by remember(occurrence.id) {
         mutableStateOf(String.format(Locale.US, "%.2f", defaultAmountCents / 100.0))
+    }
+    var lateFeeText by remember(occurrence.id, isOverdue, defaultLateFeeCents) {
+        mutableStateOf(
+            if (!isIncome && isOverdue && defaultLateFeeCents > 0L) {
+                String.format(Locale.US, "%.2f", defaultLateFeeCents / 100.0)
+            } else ""
+        )
     }
     var paidOnEpochDay by remember(occurrence.id) { mutableLongStateOf(todayEpochDay) }
     var notes by remember(occurrence.id) { mutableStateOf("") }
@@ -94,7 +105,13 @@ fun RecordPaymentSheet(
     }
 
     val parsedCents = FinanceRules.parseAmountToCents(amountText)
-    val canConfirm = parsedCents != null && parsedCents > 0L && selectedMethodId.isNotEmpty()
+    val parsedLateFeeCents = if (lateFeeText.isBlank()) {
+        0L
+    } else {
+        FinanceRules.parseAmountToCents(lateFeeText)
+    }
+    val lateFeeValid = isIncome || parsedLateFeeCents != null
+    val canConfirm = parsedCents != null && parsedCents > 0L && lateFeeValid && selectedMethodId.isNotEmpty()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -108,7 +125,7 @@ fun RecordPaymentSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Registrar pago",
+                text = if (isIncome) "Confirmar ingreso" else "Registrar gasto",
                 style = MaterialTheme.typography.titleLarge,
                 color = FinanceTheme.colors.textPrimary
             )
@@ -127,7 +144,11 @@ fun RecordPaymentSheet(
                     color = FinanceTheme.colors.textPrimary
                 )
                 Text(
-                    text = "Esperado: ${currency.formatCents(occurrence.expectedAmountCents)} · Pagado: ${currency.formatCents(occurrence.paidAmountCents)}",
+                    text = if (isIncome) {
+                        "Esperado: ${currency.formatCents(occurrence.expectedAmountCents)} · Recibido: ${currency.formatCents(occurrence.paidAmountCents)}"
+                    } else {
+                        "Esperado: ${currency.formatCents(occurrence.expectedAmountCents)} · Pagado: ${currency.formatCents(occurrence.paidAmountCents)}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = FinanceTheme.colors.textMuted
                 )
@@ -136,7 +157,7 @@ fun RecordPaymentSheet(
                         text = "Saldo pendiente: ${currency.formatCents(remainingCents)}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = FinanceTheme.colors.pending
+                        color = if (isOverdue && !isIncome) FinanceTheme.colors.negative else FinanceTheme.colors.pending
                     )
                 }
             }
@@ -158,7 +179,7 @@ fun RecordPaymentSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Como Editor, este pago quedará pendiente de aprobación por un Admin antes de marcar la obligación como pagada.",
+                        text = "Como Editor, este registro quedará pendiente de aprobación por un Admin.",
                         style = MaterialTheme.typography.labelMedium,
                         color = FinanceTheme.colors.pending
                     )
@@ -172,7 +193,9 @@ fun RecordPaymentSheet(
                         amountText = input
                     }
                 },
-                label = { Text("Importe pagado (${currency.symbol})") },
+                label = {
+                    Text(if (isIncome) "Importe recibido (${currency.symbol})" else "Importe del gasto (${currency.symbol})")
+                },
                 prefix = {
                     Text(
                         text = "${currency.symbol} ",
@@ -183,9 +206,9 @@ fun RecordPaymentSheet(
                 supportingText = {
                     if (parsedCents != null && remainingCents > 0L) {
                         val hint = when {
-                            parsedCents < remainingCents -> "Se registrará como pago parcial."
-                            parsedCents > remainingCents -> "Pago superior al saldo esperado (se guardará el importe real)."
-                            else -> "Completa el pago total de la obligación."
+                            parsedCents < remainingCents -> "Se registrará como abono parcial."
+                            parsedCents > remainingCents -> "Importe superior al esperado (se guardará el monto real)."
+                            else -> "Completa el total del compromiso."
                         }
                         Text(hint)
                     }
@@ -197,7 +220,42 @@ fun RecordPaymentSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Fecha efectiva del pago
+            // Casilla de mora por atraso (solo para gastos)
+            if (!isIncome) {
+                OutlinedTextField(
+                    value = lateFeeText,
+                    onValueChange = { input ->
+                        if (input.isEmpty() || Regex("^\\d*[.,]?\\d{0,2}$").matches(input)) {
+                            lateFeeText = input
+                        }
+                    },
+                    label = { Text("Mora por atraso (opcional)") },
+                    placeholder = { Text("0.00") },
+                    prefix = {
+                        Text(
+                            text = "${currency.symbol} ",
+                            fontWeight = FontWeight.SemiBold,
+                            color = FinanceTheme.colors.textPrimary
+                        )
+                    },
+                    supportingText = {
+                        val fee = parsedLateFeeCents ?: 0L
+                        val total = (parsedCents ?: 0L) + fee
+                        if (fee > 0L && parsedCents != null) {
+                            Text("Total a registrar en gastos: ${currency.formatCents(total)}")
+                        } else if (isOverdue) {
+                            Text("Esta obligación está vencida. Si hubo recargo por mora, ingrésalo aquí.")
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    shape = FinanceTheme.inputShape,
+                    colors = FinanceTheme.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Fecha efectiva
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -227,10 +285,10 @@ fun RecordPaymentSheet(
                 }
             }
 
-            // Método de pago
+            // Método de pago / recepción
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Método de pago",
+                    text = if (isIncome) "Método de recepción" else "Método de pago",
                     style = MaterialTheme.typography.labelLarge,
                     color = FinanceTheme.colors.textMuted
                 )
@@ -281,7 +339,8 @@ fun RecordPaymentSheet(
                 Button(
                     onClick = {
                         val cents = parsedCents ?: return@Button
-                        onConfirmPayment(cents, paidOnEpochDay, selectedMethodId, notes.trim())
+                        val lateFee = if (isIncome) 0L else (parsedLateFeeCents ?: 0L)
+                        onConfirmPayment(cents, lateFee, paidOnEpochDay, selectedMethodId, notes.trim())
                     },
                     enabled = canConfirm,
                     colors = FinanceTheme.filledButtonColors(),
@@ -289,7 +348,7 @@ fun RecordPaymentSheet(
                     shape = FinanceTheme.inputShape,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Confirmar pago")
+                    Text(if (isIncome) "Confirmar ingreso" else "Registrar gasto")
                 }
             }
 
