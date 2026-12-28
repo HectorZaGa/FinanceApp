@@ -75,6 +75,7 @@ import com.hectorzaga.financeapp.ui.components.NavTabItem
 import com.hectorzaga.financeapp.ui.components.StatusPill
 import com.hectorzaga.financeapp.ui.screens.MovementsScreen
 import com.hectorzaga.financeapp.ui.screens.PhasePlaceholderScreen
+import com.hectorzaga.financeapp.ui.screens.RecurringScreen
 import com.hectorzaga.financeapp.ui.screens.SettingsScreen
 import com.hectorzaga.financeapp.ui.screens.SpacesScreen
 import com.hectorzaga.financeapp.ui.theme.FinanceAppTheme
@@ -282,12 +283,15 @@ private fun FinanceAppRoot(
                                 onDeleteTransaction = viewModel::deleteTransaction,
                                 onReviewTransaction = viewModel::reviewTransaction
                             )
-                            MainTab.RECURRING -> PhasePlaceholderScreen(
-                                title = "Gastos fijos",
-                                subtitle = "Plantillas recurrentes, obligaciones mensuales y pagos totales o parciales.",
-                                phaseLabel = "Fase 4",
-                                icon = Icons.Rounded.CalendarMonth,
-                                uiState = uiState
+                            MainTab.RECURRING -> RecurringScreen(
+                                uiState = uiState,
+                                onEnsureMonth = viewModel::ensureRecurringOccurrencesForMonth,
+                                onCreateTemplate = viewModel::createRecurringTemplate,
+                                onUpdateTemplate = viewModel::updateRecurringTemplate,
+                                onToggleTemplateActive = viewModel::toggleRecurringTemplateActive,
+                                onRecordPayment = viewModel::recordOccurrencePayment,
+                                onSetOccurrenceCancelled = viewModel::setOccurrenceCancelled,
+                                onVoidPayment = viewModel::voidOccurrencePayment
                             )
                             MainTab.STATS -> PhasePlaceholderScreen(
                                 title = "Estadísticas",

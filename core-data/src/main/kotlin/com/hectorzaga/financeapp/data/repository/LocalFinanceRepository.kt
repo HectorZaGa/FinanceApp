@@ -4,7 +4,10 @@ import androidx.room.withTransaction
 import com.hectorzaga.financeapp.data.local.FinanceDatabase
 import com.hectorzaga.financeapp.data.local.entity.ActivityLogEntity
 import com.hectorzaga.financeapp.data.local.entity.CategoryEntity
+import com.hectorzaga.financeapp.data.local.entity.OccurrencePaymentEntity
 import com.hectorzaga.financeapp.data.local.entity.PaymentMethodEntity
+import com.hectorzaga.financeapp.data.local.entity.RecurringOccurrenceEntity
+import com.hectorzaga.financeapp.data.local.entity.RecurringTemplateEntity
 import com.hectorzaga.financeapp.data.local.entity.TransactionEntity
 import com.hectorzaga.financeapp.data.local.entity.WorkspaceEntity
 import com.hectorzaga.financeapp.data.local.entity.WorkspaceMemberEntity
@@ -12,7 +15,12 @@ import com.hectorzaga.financeapp.domain.model.ActivityLog
 import com.hectorzaga.financeapp.domain.model.ApprovalStatus
 import com.hectorzaga.financeapp.domain.model.Category
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
+import com.hectorzaga.financeapp.domain.model.OccurrencePayment
+import com.hectorzaga.financeapp.domain.model.OccurrenceStatus
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
+import com.hectorzaga.financeapp.domain.model.RecurringFrequency
+import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
+import com.hectorzaga.financeapp.domain.model.RecurringTemplate
 import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.Workspace
@@ -20,8 +28,10 @@ import com.hectorzaga.financeapp.domain.model.WorkspaceMember
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.repository.FinanceRepository
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
+import com.hectorzaga.financeapp.domain.rules.RecurringScheduler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.time.YearMonth
 import java.util.UUID
 
 class LocalFinanceRepository(
@@ -44,6 +54,15 @@ class LocalFinanceRepository(
 
     override fun observeTransactions(workspaceId: String): Flow<List<Transaction>> =
         dao.observeTransactions(workspaceId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeRecurringTemplates(workspaceId: String): Flow<List<RecurringTemplate>> =
+        dao.observeRecurringTemplates(workspaceId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeRecurringOccurrences(workspaceId: String): Flow<List<RecurringOccurrence>> =
+        dao.observeRecurringOccurrences(workspaceId).map { list -> list.map { it.toDomain() } }
+
+    override fun observeOccurrencePayments(workspaceId: String): Flow<List<OccurrencePayment>> =
+        dao.observeOccurrencePayments(workspaceId).map { list -> list.map { it.toDomain() } }
 
     override fun observeActivityLogs(workspaceId: String, limit: Int): Flow<List<ActivityLog>> =
         dao.observeActivityLogs(workspaceId, limit).map { list -> list.map { it.toDomain() } }
@@ -647,6 +666,11 @@ class LocalFinanceRepository(
                 reviewedAt = now,
                 rejectionReason = if (approve) null else rejectionReason?.trim()?.takeIf { it.isNotEmpty() }
             )
+            val linkedOccurrenceId = tx.recurringOccurrenceId
+            if (linkedOccurrenceId != null) {
+                dao.updateOccurrencePaymentApprovalByTx(transactionId, targetStatus.name)
+                recalculateOccurrenceTotals(linkedOccurrenceId, now)
+            }
             dao.insertActivityLog(
                 ActivityLogEntity(
                     id = UUID.randomUUID().toString(),
@@ -661,6 +685,369 @@ class LocalFinanceRepository(
                 )
             )
         }
+    }
+
+    // Gastos (e ingresos) recurrentes
+    override suspend fun createRecurringTemplate(
+        workspaceId: String,
+        type: TransactionType,
+        name: String,
+        description: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        frequency: RecurringFrequency,
+        customIntervalDays: Int?,
+        startDateEpochDay: Long,
+        endDateEpochDay: Long?,
+        dueDayOfMonth: Int,
+        responsibleUserId: String?,
+        notes: String,
+        actorId: String,
+        actorName: String
+    ): RecurringTemplate {
+        FinanceRules.requirePositiveAmountCents(expectedAmountCents)
+        val trimmedName = name.trim()
+        require(trimmedName.isNotEmpty()) { "El nombre del gasto recurrente es obligatorio." }
+        if (frequency == RecurringFrequency.CUSTOM) {
+            require((customIntervalDays ?: 0) > 0) { "Indica un intervalo válido en días." }
+        }
+        val now = System.currentTimeMillis()
+        val entity = RecurringTemplateEntity(
+            id = UUID.randomUUID().toString(),
+            workspaceId = workspaceId,
+            type = type.name,
+            name = trimmedName,
+            description = description.trim(),
+            expectedAmountCents = expectedAmountCents,
+            categoryId = categoryId,
+            frequency = frequency.name,
+            customIntervalDays = if (frequency == RecurringFrequency.CUSTOM) customIntervalDays else null,
+            startDateEpochDay = startDateEpochDay,
+            endDateEpochDay = endDateEpochDay,
+            dueDayOfMonth = dueDayOfMonth.coerceIn(1, 31),
+            responsibleUserId = responsibleUserId,
+            isActive = true,
+            notes = notes.trim(),
+            createdBy = actorId,
+            createdAtMillis = now,
+            updatedAtMillis = now
+        )
+        database.withTransaction {
+            dao.insertRecurringTemplate(entity)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "recurring_template",
+                    entityId = entity.id,
+                    action = "created",
+                    summary = "Creó recurrente \"$trimmedName\"",
+                    createdAtMillis = now
+                )
+            )
+        }
+        return entity.toDomain()
+    }
+
+    override suspend fun updateRecurringTemplate(
+        templateId: String,
+        name: String,
+        description: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        frequency: RecurringFrequency,
+        customIntervalDays: Int?,
+        endDateEpochDay: Long?,
+        dueDayOfMonth: Int,
+        responsibleUserId: String?,
+        isActive: Boolean,
+        notes: String,
+        applyToPendingFromEpochDay: Long?,
+        actorId: String,
+        actorName: String
+    ) {
+        FinanceRules.requirePositiveAmountCents(expectedAmountCents)
+        val existing = dao.getRecurringTemplateById(templateId) ?: return
+        val trimmedName = name.trim()
+        require(trimmedName.isNotEmpty()) { "El nombre del gasto recurrente es obligatorio." }
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            dao.updateRecurringTemplate(
+                templateId = templateId,
+                name = trimmedName,
+                description = description.trim(),
+                expectedAmountCents = expectedAmountCents,
+                categoryId = categoryId,
+                frequency = frequency.name,
+                customIntervalDays = if (frequency == RecurringFrequency.CUSTOM) customIntervalDays else null,
+                endDateEpochDay = endDateEpochDay,
+                dueDayOfMonth = dueDayOfMonth.coerceIn(1, 31),
+                responsibleUserId = responsibleUserId,
+                isActive = isActive,
+                notes = notes.trim(),
+                updatedAtMillis = now
+            )
+            // Solo actualiza obligaciones futuras aún en PENDING sin pagos; nunca altera historial.
+            if (applyToPendingFromEpochDay != null) {
+                dao.updatePendingOccurrencesFrom(
+                    templateId = templateId,
+                    fromEpochDay = applyToPendingFromEpochDay,
+                    titleSnapshot = trimmedName,
+                    expectedAmountCents = expectedAmountCents,
+                    categoryId = categoryId,
+                    responsibleUserId = responsibleUserId,
+                    updatedAtMillis = now
+                )
+            }
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = existing.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "recurring_template",
+                    entityId = templateId,
+                    action = "updated",
+                    summary = "Actualizó recurrente \"$trimmedName\"",
+                    createdAtMillis = now
+                )
+            )
+        }
+    }
+
+    override suspend fun setRecurringTemplateActive(
+        templateId: String,
+        isActive: Boolean,
+        actorId: String,
+        actorName: String
+    ) {
+        val existing = dao.getRecurringTemplateById(templateId) ?: return
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            dao.setRecurringTemplateActive(templateId, isActive, now)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = existing.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "recurring_template",
+                    entityId = templateId,
+                    action = if (isActive) "activated" else "paused",
+                    summary = "${if (isActive) "Reactivó" else "Pausó"} recurrente \"${existing.name}\"",
+                    createdAtMillis = now
+                )
+            )
+        }
+    }
+
+    override suspend fun ensureOccurrencesForMonth(
+        workspaceId: String,
+        year: Int,
+        month: Int
+    ) {
+        val targetMonth = YearMonth.of(year, month)
+        val templates = dao.getActiveRecurringTemplates(workspaceId).map { it.toDomain() }
+        if (templates.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val toInsert = mutableListOf<RecurringOccurrenceEntity>()
+        for (tpl in templates) {
+            val specs = RecurringScheduler.computeOccurrencesForMonth(tpl, targetMonth)
+            for (spec in specs) {
+                toInsert += RecurringOccurrenceEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = workspaceId,
+                    templateId = tpl.id,
+                    periodKey = spec.periodKey,
+                    titleSnapshot = tpl.name,
+                    expectedAmountCents = tpl.expectedAmountCents,
+                    paidAmountCents = 0L,
+                    dueDateEpochDay = spec.dueDateEpochDay,
+                    categoryId = tpl.categoryId,
+                    responsibleUserId = tpl.responsibleUserId,
+                    status = OccurrenceStatus.PENDING.name,
+                    createdAtMillis = now,
+                    updatedAtMillis = now
+                )
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            dao.insertRecurringOccurrencesIgnore(toInsert)
+        }
+    }
+
+    override suspend fun recordOccurrencePayment(
+        occurrenceId: String,
+        amountCents: Long,
+        paidOnEpochDay: Long,
+        paymentMethodId: String,
+        notes: String,
+        actorId: String,
+        actorName: String,
+        actorRole: WorkspaceRole
+    ): OccurrencePayment {
+        FinanceRules.requirePositiveAmountCents(amountCents)
+        val initialStatus = FinanceRules.resolveInitialApprovalStatus(actorRole)
+        val now = System.currentTimeMillis()
+
+        return database.withTransaction {
+            val occurrence = dao.getRecurringOccurrenceById(occurrenceId)
+                ?: throw IllegalStateException("No se encontró la obligación seleccionada.")
+            require(occurrence.status != OccurrenceStatus.CANCELLED.name) {
+                "No se puede registrar un pago sobre una obligación cancelada."
+            }
+            val template = dao.getRecurringTemplateById(occurrence.templateId)
+            val txType = template?.type ?: TransactionType.EXPENSE.name
+
+            val txId = UUID.randomUUID().toString()
+            val txEntity = TransactionEntity(
+                id = txId,
+                workspaceId = occurrence.workspaceId,
+                type = txType,
+                description = "${occurrence.titleSnapshot} (${occurrence.periodKey})",
+                amountCents = amountCents,
+                occurredOnEpochDay = paidOnEpochDay,
+                categoryId = occurrence.categoryId,
+                paymentMethodId = paymentMethodId,
+                notes = notes.trim(),
+                recurringOccurrenceId = occurrence.id,
+                createdBy = actorId,
+                createdByName = actorName,
+                approvalStatus = initialStatus.name,
+                reviewedBy = if (initialStatus == ApprovalStatus.APPROVED) actorId else null,
+                reviewedAtMillis = if (initialStatus == ApprovalStatus.APPROVED) now else null,
+                rejectionReason = null,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+            dao.insertTransaction(txEntity)
+
+            val paymentEntity = OccurrencePaymentEntity(
+                id = UUID.randomUUID().toString(),
+                workspaceId = occurrence.workspaceId,
+                occurrenceId = occurrence.id,
+                transactionId = txId,
+                amountCents = amountCents,
+                paidOnEpochDay = paidOnEpochDay,
+                paymentMethodId = paymentMethodId,
+                notes = notes.trim(),
+                createdBy = actorId,
+                approvalStatus = initialStatus.name,
+                createdAtMillis = now
+            )
+            dao.insertOccurrencePayment(paymentEntity)
+
+            if (initialStatus == ApprovalStatus.APPROVED) {
+                recalculateOccurrenceTotals(occurrence.id, now)
+            }
+
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = occurrence.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "occurrence_payment",
+                    entityId = paymentEntity.id,
+                    action = if (initialStatus == ApprovalStatus.PENDING_APPROVAL) "submitted" else "paid",
+                    summary = if (initialStatus == ApprovalStatus.PENDING_APPROVAL) {
+                        "Envió pago pendiente para ${occurrence.titleSnapshot} (${occurrence.periodKey})"
+                    } else {
+                        "Registró pago de ${occurrence.titleSnapshot} (${occurrence.periodKey})"
+                    },
+                    createdAtMillis = now
+                )
+            )
+            paymentEntity.toDomain()
+        }
+    }
+
+    override suspend fun setOccurrenceCancelled(
+        occurrenceId: String,
+        cancelled: Boolean,
+        actorId: String,
+        actorName: String
+    ) {
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            val occ = dao.getRecurringOccurrenceById(occurrenceId) ?: return@withTransaction
+            val approvedPaid = dao.sumApprovedPaymentsForOccurrence(occurrenceId)
+            val nextStatus = if (cancelled) {
+                OccurrenceStatus.CANCELLED
+            } else {
+                FinanceRules.resolveOccurrenceStatus(
+                    expectedAmountCents = occ.expectedAmountCents,
+                    approvedPaidAmountCents = approvedPaid,
+                    currentStatus = OccurrenceStatus.PENDING
+                )
+            }
+            dao.updateOccurrencePaymentTotals(
+                occurrenceId = occurrenceId,
+                paidAmountCents = approvedPaid,
+                status = nextStatus.name,
+                updatedAtMillis = now
+            )
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = occ.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "recurring_occurrence",
+                    entityId = occurrenceId,
+                    action = if (cancelled) "cancelled" else "reopened",
+                    summary = "${if (cancelled) "Canceló" else "Reabrió"} obligación ${occ.titleSnapshot} (${occ.periodKey})",
+                    createdAtMillis = now
+                )
+            )
+        }
+    }
+
+    override suspend fun voidOccurrencePayment(
+        paymentId: String,
+        actorId: String,
+        actorName: String
+    ) {
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            val payment = dao.getOccurrencePaymentById(paymentId) ?: return@withTransaction
+            dao.deleteOccurrencePayment(paymentId)
+            dao.deleteTransaction(payment.transactionId)
+            recalculateOccurrenceTotals(payment.occurrenceId, now)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = payment.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "occurrence_payment",
+                    entityId = paymentId,
+                    action = "voided",
+                    summary = "Anuló pago de obligación recurrente",
+                    createdAtMillis = now
+                )
+            )
+        }
+    }
+
+    private suspend fun recalculateOccurrenceTotals(occurrenceId: String, now: Long) {
+        val occ = dao.getRecurringOccurrenceById(occurrenceId) ?: return
+        val approvedPaid = dao.sumApprovedPaymentsForOccurrence(occurrenceId)
+        val currentStatus = runCatching { OccurrenceStatus.valueOf(occ.status) }
+            .getOrDefault(OccurrenceStatus.PENDING)
+        val nextStatus = FinanceRules.resolveOccurrenceStatus(
+            expectedAmountCents = occ.expectedAmountCents,
+            approvedPaidAmountCents = approvedPaid,
+            currentStatus = currentStatus
+        )
+        dao.updateOccurrencePaymentTotals(
+            occurrenceId = occurrenceId,
+            paidAmountCents = approvedPaid,
+            status = nextStatus.name,
+            updatedAtMillis = now
+        )
     }
 
     private fun generateShortInviteCode(): String =
@@ -804,5 +1191,56 @@ private fun ActivityLogEntity.toDomain() = ActivityLog(
     entityId = entityId,
     action = action,
     summary = summary,
+    createdAtMillis = createdAtMillis
+)
+
+private fun RecurringTemplateEntity.toDomain() = RecurringTemplate(
+    id = id,
+    workspaceId = workspaceId,
+    type = runCatching { TransactionType.valueOf(type) }.getOrDefault(TransactionType.EXPENSE),
+    name = name,
+    description = description,
+    expectedAmountCents = expectedAmountCents,
+    categoryId = categoryId,
+    frequency = runCatching { RecurringFrequency.valueOf(frequency) }.getOrDefault(RecurringFrequency.MONTHLY),
+    customIntervalDays = customIntervalDays,
+    startDateEpochDay = startDateEpochDay,
+    endDateEpochDay = endDateEpochDay,
+    dueDayOfMonth = dueDayOfMonth,
+    responsibleUserId = responsibleUserId,
+    isActive = isActive,
+    notes = notes,
+    createdBy = createdBy,
+    createdAtMillis = createdAtMillis,
+    updatedAtMillis = updatedAtMillis
+)
+
+private fun RecurringOccurrenceEntity.toDomain() = RecurringOccurrence(
+    id = id,
+    workspaceId = workspaceId,
+    templateId = templateId,
+    periodKey = periodKey,
+    titleSnapshot = titleSnapshot,
+    expectedAmountCents = expectedAmountCents,
+    paidAmountCents = paidAmountCents,
+    dueDateEpochDay = dueDateEpochDay,
+    categoryId = categoryId,
+    responsibleUserId = responsibleUserId,
+    status = runCatching { OccurrenceStatus.valueOf(status) }.getOrDefault(OccurrenceStatus.PENDING),
+    createdAtMillis = createdAtMillis,
+    updatedAtMillis = updatedAtMillis
+)
+
+private fun OccurrencePaymentEntity.toDomain() = OccurrencePayment(
+    id = id,
+    workspaceId = workspaceId,
+    occurrenceId = occurrenceId,
+    transactionId = transactionId,
+    amountCents = amountCents,
+    paidOnEpochDay = paidOnEpochDay,
+    paymentMethodId = paymentMethodId,
+    notes = notes,
+    createdBy = createdBy,
+    approvalStatus = runCatching { ApprovalStatus.valueOf(approvalStatus) }.getOrDefault(ApprovalStatus.APPROVED),
     createdAtMillis = createdAtMillis
 )

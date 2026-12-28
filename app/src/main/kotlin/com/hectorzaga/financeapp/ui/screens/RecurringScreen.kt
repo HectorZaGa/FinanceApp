@@ -1,0 +1,873 @@
+package com.hectorzaga.financeapp.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.hectorzaga.financeapp.domain.model.ApprovalStatus
+import com.hectorzaga.financeapp.domain.model.Category
+import com.hectorzaga.financeapp.domain.model.CurrencyCode
+import com.hectorzaga.financeapp.domain.model.OccurrencePayment
+import com.hectorzaga.financeapp.domain.model.OccurrenceStatus
+import com.hectorzaga.financeapp.domain.model.PaymentMethod
+import com.hectorzaga.financeapp.domain.model.RecurringFrequency
+import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
+import com.hectorzaga.financeapp.domain.model.RecurringTemplate
+import com.hectorzaga.financeapp.domain.model.TransactionType
+import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
+import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.SectionLabel
+import com.hectorzaga.financeapp.ui.components.StatusPill
+import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private enum class RecurringViewMode(val label: String) {
+    MONTHLY("Del mes"),
+    TEMPLATES("Plantillas")
+}
+
+private val monthHeaderFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale("es", "PE"))
+private val dueDateFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale("es", "PE"))
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RecurringScreen(
+    uiState: FinanceAppUiState,
+    onEnsureMonth: (year: Int, month: Int) -> Unit,
+    onCreateTemplate: (
+        type: TransactionType,
+        name: String,
+        description: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        frequency: RecurringFrequency,
+        customIntervalDays: Int?,
+        startDateEpochDay: Long,
+        endDateEpochDay: Long?,
+        dueDayOfMonth: Int,
+        responsibleUserId: String?,
+        notes: String,
+        visibleMonth: YearMonth
+    ) -> Unit,
+    onUpdateTemplate: (
+        templateId: String,
+        name: String,
+        description: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        frequency: RecurringFrequency,
+        customIntervalDays: Int?,
+        endDateEpochDay: Long?,
+        dueDayOfMonth: Int,
+        responsibleUserId: String?,
+        isActive: Boolean,
+        notes: String,
+        applyToPendingFromEpochDay: Long?,
+        visibleMonth: YearMonth
+    ) -> Unit,
+    onToggleTemplateActive: (templateId: String, isActive: Boolean, visibleMonth: YearMonth) -> Unit,
+    onRecordPayment: (
+        occurrenceId: String,
+        amountCents: Long,
+        paidOnEpochDay: Long,
+        paymentMethodId: String,
+        notes: String
+    ) -> Unit,
+    onSetOccurrenceCancelled: (occurrenceId: String, cancelled: Boolean) -> Unit,
+    onVoidPayment: (paymentId: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeWorkspace = uiState.activeWorkspace ?: return
+    val activeMember = uiState.activeMember ?: return
+    val currency = activeWorkspace.currency
+    val isAdmin = activeMember.role.canManageWorkspace
+    val canPay = activeMember.role.canCreateRecords
+    val todayEpochDay = remember { LocalDate.now().toEpochDay() }
+
+    var viewMode by remember { mutableStateOf(RecurringViewMode.MONTHLY) }
+    var visibleMonth by remember { mutableStateOf(YearMonth.now()) }
+
+    var showCreateTemplateSheet by remember { mutableStateOf(false) }
+    var editingTemplate by remember { mutableStateOf<RecurringTemplate?>(null) }
+    var payingOccurrence by remember { mutableStateOf<RecurringOccurrence?>(null) }
+    var detailOccurrence by remember { mutableStateOf<RecurringOccurrence?>(null) }
+
+    LaunchedEffect(activeWorkspace.id, visibleMonth) {
+        onEnsureMonth(visibleMonth.year, visibleMonth.monthValue)
+    }
+
+    val categoriesById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
+    val methodsById = remember(uiState.paymentMethods) { uiState.paymentMethods.associateBy { it.id } }
+    val templatesById = remember(uiState.recurringTemplates) { uiState.recurringTemplates.associateBy { it.id } }
+    val paymentsByOccurrence = remember(uiState.occurrencePayments) {
+        uiState.occurrencePayments.groupBy { it.occurrenceId }
+    }
+
+    val monthStartEpoch = visibleMonth.atDay(1).toEpochDay()
+    val monthEndEpoch = visibleMonth.atEndOfMonth().toEpochDay()
+    val monthOccurrences = remember(uiState.recurringOccurrences, monthStartEpoch, monthEndEpoch) {
+        uiState.recurringOccurrences
+            .filter { it.dueDateEpochDay in monthStartEpoch..monthEndEpoch }
+            .sortedBy { it.dueDateEpochDay }
+    }
+
+    val activeMonthOccurrences = remember(monthOccurrences) {
+        monthOccurrences.filter { it.status != OccurrenceStatus.CANCELLED }
+    }
+    val expectedMonthCents = remember(activeMonthOccurrences) {
+        activeMonthOccurrences.sumOf { it.expectedAmountCents }
+    }
+    val paidMonthCents = remember(activeMonthOccurrences) {
+        activeMonthOccurrences.sumOf { it.paidAmountCents }
+    }
+    val pendingMonthCents = remember(activeMonthOccurrences) {
+        activeMonthOccurrences.sumOf { (it.expectedAmountCents - it.paidAmountCents).coerceAtLeast(0L) }
+    }
+    val overdueCount = remember(activeMonthOccurrences, todayEpochDay) {
+        activeMonthOccurrences.count { it.isOverdue(todayEpochDay) }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Selector de modo: Del mes / Plantillas
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    RecurringViewMode.entries.forEach { mode ->
+                        val countSuffix = when (mode) {
+                            RecurringViewMode.MONTHLY -> " (${monthOccurrences.size})"
+                            RecurringViewMode.TEMPLATES -> " (${uiState.recurringTemplates.size})"
+                        }
+                        FilterChip(
+                            selected = viewMode == mode,
+                            onClick = { viewMode = mode },
+                            label = { Text(mode.label + countSuffix) }
+                        )
+                    }
+                }
+            }
+
+            if (viewMode == RecurringViewMode.MONTHLY) {
+                // Navegador de mes
+                item {
+                    FinanceCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { visibleMonth = visibleMonth.minusMonths(1) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronLeft,
+                                    contentDescription = "Mes anterior",
+                                    tint = FinanceTheme.colors.textPrimary
+                                )
+                            }
+                            Text(
+                                text = visibleMonth.format(monthHeaderFormatter)
+                                    .replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                            IconButton(onClick = { visibleMonth = visibleMonth.plusMonths(1) }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = "Mes siguiente",
+                                    tint = FinanceTheme.colors.textPrimary
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            SummaryColumn(
+                                label = "Esperado",
+                                value = currency.formatCents(expectedMonthCents),
+                                valueColor = FinanceTheme.colors.textPrimary
+                            )
+                            SummaryColumn(
+                                label = "Pagado",
+                                value = currency.formatCents(paidMonthCents),
+                                valueColor = FinanceTheme.colors.positive
+                            )
+                            SummaryColumn(
+                                label = "Pendiente",
+                                value = currency.formatCents(pendingMonthCents),
+                                valueColor = if (overdueCount > 0) FinanceTheme.colors.negative else FinanceTheme.colors.pending,
+                                alignEnd = true
+                            )
+                        }
+
+                        if (overdueCount > 0) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            StatusPill(
+                                text = "$overdueCount obligación(es) vencida(s)",
+                                textColor = FinanceTheme.colors.negative,
+                                backgroundColor = FinanceTheme.colors.negativeSoft
+                            )
+                        }
+                    }
+                }
+
+                if (monthOccurrences.isEmpty()) {
+                    item {
+                        FinanceCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Sin obligaciones para este mes",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = FinanceTheme.colors.textPrimary
+                                )
+                                Text(
+                                    text = if (isAdmin) {
+                                        "Crea una plantilla con el botón + para generar compromisos periódicos automáticamente."
+                                    } else {
+                                        "No hay gastos recurrentes programados en este período."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(monthOccurrences, key = { it.id }) { occ ->
+                        val cat = categoriesById[occ.categoryId]
+                        val payments = paymentsByOccurrence[occ.id].orEmpty()
+                        val pendingApprovalPayments = payments.count { it.approvalStatus == ApprovalStatus.PENDING_APPROVAL }
+
+                        OccurrenceRowCard(
+                            occurrence = occ,
+                            currency = currency,
+                            category = cat,
+                            todayEpochDay = todayEpochDay,
+                            pendingApprovalCount = pendingApprovalPayments,
+                            canPay = canPay && occ.status != OccurrenceStatus.CANCELLED,
+                            onClick = { detailOccurrence = occ },
+                            onPayClick = { payingOccurrence = occ }
+                        )
+                    }
+                }
+            } else {
+                // Vista Plantillas con seguimiento mensual (estilo captura de referencia)
+                if (uiState.recurringTemplates.isEmpty()) {
+                    item {
+                        FinanceCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Sin plantillas recurrentes",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = FinanceTheme.colors.textPrimary
+                                )
+                                Text(
+                                    text = "Agrega alquiler, internet, servicios o suscripciones para dar seguimiento mes a mes.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(uiState.recurringTemplates, key = { it.id }) { tpl ->
+                        val cat = categoriesById[tpl.categoryId]
+                        val recentOccurrences = remember(uiState.recurringOccurrences, tpl.id) {
+                            uiState.recurringOccurrences
+                                .filter { it.templateId == tpl.id }
+                                .sortedByDescending { it.dueDateEpochDay }
+                                .take(3)
+                        }
+                        TemplateCard(
+                            template = tpl,
+                            currency = currency,
+                            category = cat,
+                            recentOccurrences = recentOccurrences,
+                            todayEpochDay = todayEpochDay,
+                            isAdmin = isAdmin,
+                            onEdit = { editingTemplate = tpl },
+                            onToggleActive = { active -> onToggleTemplateActive(tpl.id, active, visibleMonth) },
+                            onClickOccurrence = { detailOccurrence = it }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isAdmin) {
+            FloatingActionButton(
+                onClick = { showCreateTemplateSheet = true },
+                containerColor = FinanceTheme.colors.accent,
+                contentColor = FinanceTheme.colors.onAccent,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Nuevo gasto recurrente"
+                )
+            }
+        }
+    }
+
+    if (showCreateTemplateSheet) {
+        RecurringTemplateFormSheet(
+            currency = currency,
+            categories = uiState.categories,
+            members = uiState.members,
+            onDismiss = { showCreateTemplateSheet = false },
+            onSubmitCreate = { type, name, desc, amount, catId, freq, interval, start, end, dueDay, resp, notes ->
+                onCreateTemplate(type, name, desc, amount, catId, freq, interval, start, end, dueDay, resp, notes, visibleMonth)
+                showCreateTemplateSheet = false
+            },
+            onSubmitUpdate = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+        )
+    }
+
+    editingTemplate?.let { tpl ->
+        RecurringTemplateFormSheet(
+            currency = currency,
+            categories = uiState.categories,
+            members = uiState.members,
+            editingTemplate = tpl,
+            onDismiss = { editingTemplate = null },
+            onSubmitCreate = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+            onSubmitUpdate = { id, name, desc, amount, catId, freq, interval, end, dueDay, resp, active, notes, fromEpoch ->
+                onUpdateTemplate(id, name, desc, amount, catId, freq, interval, end, dueDay, resp, active, notes, fromEpoch, visibleMonth)
+                editingTemplate = null
+            }
+        )
+    }
+
+    payingOccurrence?.let { occ ->
+        RecordPaymentSheet(
+            occurrence = occ,
+            currency = currency,
+            paymentMethods = uiState.paymentMethods,
+            actorRole = activeMember.role,
+            onDismiss = { payingOccurrence = null },
+            onConfirmPayment = { amountCents, paidOn, methodId, notes ->
+                onRecordPayment(occ.id, amountCents, paidOn, methodId, notes)
+                payingOccurrence = null
+            }
+        )
+    }
+
+    detailOccurrence?.let { occ ->
+        val freshOcc = uiState.recurringOccurrences.firstOrNull { it.id == occ.id } ?: occ
+        val payments = paymentsByOccurrence[freshOcc.id].orEmpty()
+        val template = templatesById[freshOcc.templateId]
+        OccurrenceDetailSheet(
+            occurrence = freshOcc,
+            templateName = template?.name ?: freshOcc.titleSnapshot,
+            currency = currency,
+            payments = payments,
+            methodsById = methodsById,
+            todayEpochDay = todayEpochDay,
+            canPay = canPay && freshOcc.status != OccurrenceStatus.CANCELLED,
+            isAdmin = isAdmin,
+            onDismiss = { detailOccurrence = null },
+            onRecordPayment = {
+                detailOccurrence = null
+                payingOccurrence = freshOcc
+            },
+            onToggleCancel = {
+                onSetOccurrenceCancelled(freshOcc.id, freshOcc.status != OccurrenceStatus.CANCELLED)
+                detailOccurrence = null
+            },
+            onVoidPayment = { paymentId ->
+                onVoidPayment(paymentId)
+            }
+        )
+    }
+}
+
+@Composable
+private fun OccurrenceRowCard(
+    occurrence: RecurringOccurrence,
+    currency: CurrencyCode,
+    category: Category?,
+    todayEpochDay: Long,
+    pendingApprovalCount: Int,
+    canPay: Boolean,
+    onClick: () -> Unit,
+    onPayClick: () -> Unit
+) {
+    val catColor = category?.let { CategoryIconHelper.parseColor(it.colorHex) }
+        ?: FinanceTheme.colors.accent
+    val progress = if (occurrence.expectedAmountCents > 0L) {
+        (occurrence.paidAmountCents.toFloat() / occurrence.expectedAmountCents.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val dueLabel = remember(occurrence.dueDateEpochDay) {
+        LocalDate.ofEpochDay(occurrence.dueDateEpochDay).format(dueDateFormatter)
+    }
+
+    FinanceCard(onClick = onClick) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(catColor.copy(alpha = 0.20f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = CategoryIconHelper.iconFor(category?.iconKey ?: "category"),
+                    contentDescription = null,
+                    tint = catColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = occurrence.titleSnapshot,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FinanceTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${category?.name ?: "Categoría"} · Vence $dueLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = currency.formatCents(occurrence.expectedAmountCents),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = FinanceTheme.colors.textPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                OccurrenceStatusBadge(occurrence = occurrence, todayEpochDay = todayEpochDay)
+            }
+        }
+
+        if (occurrence.paidAmountCents > 0L && occurrence.status != OccurrenceStatus.CANCELLED) {
+            Spacer(modifier = Modifier.height(10.dp))
+            LinearProgressIndicator(
+                progress = { progress },
+                color = if (occurrence.status == OccurrenceStatus.PAID) FinanceTheme.colors.positive else FinanceTheme.colors.pending,
+                trackColor = FinanceTheme.colors.surfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Pagado: ${currency.formatCents(occurrence.paidAmountCents)} de ${currency.formatCents(occurrence.expectedAmountCents)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = FinanceTheme.colors.textMuted
+            )
+        }
+
+        if (pendingApprovalCount > 0) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "$pendingApprovalCount pago(s) en espera de aprobación del Admin",
+                style = MaterialTheme.typography.labelMedium,
+                color = FinanceTheme.colors.pending
+            )
+        }
+
+        if (canPay && occurrence.status != OccurrenceStatus.PAID) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onPayClick,
+                colors = FinanceTheme.filledButtonColors(),
+                border = FinanceTheme.filledButtonBorder(),
+                shape = FinanceTheme.inputShape,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (occurrence.status == OccurrenceStatus.PARTIAL) "Completar pago" else "Registrar pago")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TemplateCard(
+    template: RecurringTemplate,
+    currency: CurrencyCode,
+    category: Category?,
+    recentOccurrences: List<RecurringOccurrence>,
+    todayEpochDay: Long,
+    isAdmin: Boolean,
+    onEdit: () -> Unit,
+    onToggleActive: (Boolean) -> Unit,
+    onClickOccurrence: (RecurringOccurrence) -> Unit
+) {
+    val catColor = category?.let { CategoryIconHelper.parseColor(it.colorHex) }
+        ?: FinanceTheme.colors.accent
+
+    FinanceCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(catColor.copy(alpha = if (template.isActive) 0.20f else 0.10f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = CategoryIconHelper.iconFor(category?.iconKey ?: "category"),
+                    contentDescription = null,
+                    tint = if (template.isActive) catColor else FinanceTheme.colors.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = template.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (template.isActive) FinanceTheme.colors.textPrimary else FinanceTheme.colors.textMuted
+                )
+                Text(
+                    text = "${currency.formatCents(template.expectedAmountCents)} · ${template.frequency.label} · Día ${template.dueDayOfMonth}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            }
+
+            if (isAdmin) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Editar plantilla",
+                        tint = FinanceTheme.colors.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Switch(
+                    checked = template.isActive,
+                    onCheckedChange = onToggleActive
+                )
+            }
+        }
+
+        if (recentOccurrences.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+            Spacer(modifier = Modifier.height(10.dp))
+            SectionLabel(text = "SEGUIMIENTO MENSUAL")
+            Spacer(modifier = Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                recentOccurrences.forEach { occ ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onClickOccurrence(occ) }
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = occ.periodKey,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                            Text(
+                                text = currency.formatCents(occ.expectedAmountCents),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                        }
+                        OccurrenceStatusBadge(occurrence = occ, todayEpochDay = todayEpochDay)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OccurrenceDetailSheet(
+    occurrence: RecurringOccurrence,
+    templateName: String,
+    currency: CurrencyCode,
+    payments: List<OccurrencePayment>,
+    methodsById: Map<String, PaymentMethod>,
+    todayEpochDay: Long,
+    canPay: Boolean,
+    isAdmin: Boolean,
+    onDismiss: () -> Unit,
+    onRecordPayment: () -> Unit,
+    onToggleCancel: () -> Unit,
+    onVoidPayment: (String) -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = FinanceTheme.colors.surfaceCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = templateName,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    Text(
+                        text = "Período ${occurrence.periodKey} · Vence ${LocalDate.ofEpochDay(occurrence.dueDateEpochDay).format(dueDateFormatter)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                }
+                OccurrenceStatusBadge(occurrence = occurrence, todayEpochDay = todayEpochDay)
+            }
+
+            HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SummaryColumn("Esperado", currency.formatCents(occurrence.expectedAmountCents), FinanceTheme.colors.textPrimary)
+                SummaryColumn("Pagado", currency.formatCents(occurrence.paidAmountCents), FinanceTheme.colors.positive, alignEnd = true)
+            }
+
+            if (payments.isNotEmpty()) {
+                SectionLabel(text = "PAGOS REGISTRADOS (${payments.size})")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    payments.forEach { pay ->
+                        val pmName = methodsById[pay.paymentMethodId]?.name ?: "Método"
+                        val payDate = LocalDate.ofEpochDay(pay.paidOnEpochDay).format(dueDateFormatter)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(FinanceTheme.colors.surfaceElevated)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = currency.formatCents(pay.amountCents),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = FinanceTheme.colors.textPrimary
+                                )
+                                Text(
+                                    text = "$payDate · $pmName",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                                if (pay.approvalStatus != ApprovalStatus.APPROVED) {
+                                    Text(
+                                        text = if (pay.approvalStatus == ApprovalStatus.PENDING_APPROVAL) "Pendiente de aprobación" else "Rechazado",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (pay.approvalStatus == ApprovalStatus.PENDING_APPROVAL) FinanceTheme.colors.pending else FinanceTheme.colors.negative
+                                    )
+                                }
+                            }
+                            if (isAdmin) {
+                                IconButton(
+                                    onClick = { onVoidPayment(pay.id) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Anular pago",
+                                        tint = FinanceTheme.colors.negative,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isAdmin) {
+                    OutlinedButton(
+                        onClick = onToggleCancel,
+                        shape = FinanceTheme.inputShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (occurrence.status == OccurrenceStatus.CANCELLED) Icons.Rounded.Replay else Icons.Rounded.Block,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (occurrence.status == OccurrenceStatus.CANCELLED) "Reabrir" else "Cancelar")
+                    }
+                }
+                if (canPay) {
+                    Button(
+                        onClick = onRecordPayment,
+                        colors = FinanceTheme.filledButtonColors(),
+                        shape = FinanceTheme.inputShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Registrar pago")
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun OccurrenceStatusBadge(
+    occurrence: RecurringOccurrence,
+    todayEpochDay: Long
+) {
+    when {
+        occurrence.status == OccurrenceStatus.PAID -> StatusPill(
+            text = "Pagado",
+            textColor = FinanceTheme.colors.positive,
+            backgroundColor = FinanceTheme.colors.positiveSoft
+        )
+        occurrence.status == OccurrenceStatus.CANCELLED -> StatusPill(
+            text = "Cancelado",
+            textColor = FinanceTheme.colors.textMuted,
+            backgroundColor = FinanceTheme.colors.surfaceElevated
+        )
+        occurrence.isOverdue(todayEpochDay) -> StatusPill(
+            text = if (occurrence.status == OccurrenceStatus.PARTIAL) "Vencido (Parcial)" else "Vencido",
+            textColor = FinanceTheme.colors.negative,
+            backgroundColor = FinanceTheme.colors.negativeSoft
+        )
+        occurrence.status == OccurrenceStatus.PARTIAL -> StatusPill(
+            text = "Parcial",
+            textColor = FinanceTheme.colors.pending,
+            backgroundColor = FinanceTheme.colors.pendingSoft
+        )
+        else -> StatusPill(
+            text = "Pendiente",
+            textColor = FinanceTheme.colors.pending,
+            backgroundColor = FinanceTheme.colors.pendingSoft
+        )
+    }
+}
+
+@Composable
+private fun SummaryColumn(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color,
+    alignEnd: Boolean = false
+) {
+    Column(horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = FinanceTheme.colors.textMuted
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = valueColor
+        )
+    }
+}

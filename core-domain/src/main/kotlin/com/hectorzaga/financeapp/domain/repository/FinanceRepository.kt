@@ -3,7 +3,11 @@ package com.hectorzaga.financeapp.domain.repository
 import com.hectorzaga.financeapp.domain.model.ActivityLog
 import com.hectorzaga.financeapp.domain.model.Category
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
+import com.hectorzaga.financeapp.domain.model.OccurrencePayment
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
+import com.hectorzaga.financeapp.domain.model.RecurringFrequency
+import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
+import com.hectorzaga.financeapp.domain.model.RecurringTemplate
 import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.Workspace
@@ -17,6 +21,9 @@ interface FinanceRepository {
     fun observeCategories(workspaceId: String): Flow<List<Category>>
     fun observePaymentMethods(workspaceId: String): Flow<List<PaymentMethod>>
     fun observeTransactions(workspaceId: String): Flow<List<Transaction>>
+    fun observeRecurringTemplates(workspaceId: String): Flow<List<RecurringTemplate>>
+    fun observeRecurringOccurrences(workspaceId: String): Flow<List<RecurringOccurrence>>
+    fun observeOccurrencePayments(workspaceId: String): Flow<List<OccurrencePayment>>
     fun observeActivityLogs(workspaceId: String, limit: Int = 30): Flow<List<ActivityLog>>
 
     suspend fun ensureDefaultWorkspace(ownerUserId: String, ownerName: String): Workspace
@@ -162,5 +169,79 @@ interface FinanceRepository {
         rejectionReason: String?,
         reviewerId: String,
         reviewerName: String
+    )
+
+    // Gastos (e ingresos) recurrentes
+    suspend fun createRecurringTemplate(
+        workspaceId: String,
+        type: TransactionType,
+        name: String,
+        description: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        frequency: RecurringFrequency,
+        customIntervalDays: Int?,
+        startDateEpochDay: Long,
+        endDateEpochDay: Long?,
+        dueDayOfMonth: Int,
+        responsibleUserId: String?,
+        notes: String,
+        actorId: String,
+        actorName: String
+    ): RecurringTemplate
+
+    suspend fun updateRecurringTemplate(
+        templateId: String,
+        name: String,
+        description: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        frequency: RecurringFrequency,
+        customIntervalDays: Int?,
+        endDateEpochDay: Long?,
+        dueDayOfMonth: Int,
+        responsibleUserId: String?,
+        isActive: Boolean,
+        notes: String,
+        applyToPendingFromEpochDay: Long?,
+        actorId: String,
+        actorName: String
+    )
+
+    suspend fun setRecurringTemplateActive(
+        templateId: String,
+        isActive: Boolean,
+        actorId: String,
+        actorName: String
+    )
+
+    suspend fun ensureOccurrencesForMonth(
+        workspaceId: String,
+        year: Int,
+        month: Int
+    )
+
+    suspend fun recordOccurrencePayment(
+        occurrenceId: String,
+        amountCents: Long,
+        paidOnEpochDay: Long,
+        paymentMethodId: String,
+        notes: String,
+        actorId: String,
+        actorName: String,
+        actorRole: WorkspaceRole
+    ): OccurrencePayment
+
+    suspend fun setOccurrenceCancelled(
+        occurrenceId: String,
+        cancelled: Boolean,
+        actorId: String,
+        actorName: String
+    )
+
+    suspend fun voidOccurrencePayment(
+        paymentId: String,
+        actorId: String,
+        actorName: String
     )
 }

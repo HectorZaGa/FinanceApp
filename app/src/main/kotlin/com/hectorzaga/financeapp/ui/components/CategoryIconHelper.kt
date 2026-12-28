@@ -1,6 +1,7 @@
 package com.hectorzaga.financeapp.ui.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AddCard
 import androidx.compose.material.icons.rounded.Bolt
@@ -20,7 +21,6 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Subscriptions
-import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -42,7 +42,7 @@ object CategoryIconHelper {
         "work" to Icons.Rounded.Work,
         "storefront" to Icons.Rounded.Storefront,
         "handyman" to Icons.Rounded.Handyman,
-        "trending_up" to Icons.Rounded.TrendingUp,
+        "trending_up" to Icons.AutoMirrored.Rounded.TrendingUp,
         "add_card" to Icons.Rounded.AddCard,
         "category" to Icons.Rounded.Category
     )
@@ -86,7 +86,7 @@ object CategoryIconHelper {
         "work" -> Icons.Rounded.Work
         "storefront" -> Icons.Rounded.Storefront
         "handyman" -> Icons.Rounded.Handyman
-        "trending_up" -> Icons.Rounded.TrendingUp
+        "trending_up" -> Icons.AutoMirrored.Rounded.TrendingUp
         "add_card" -> Icons.Rounded.AddCard
         "payments" -> Icons.Rounded.Payments
         "credit_card" -> Icons.Rounded.CreditCard

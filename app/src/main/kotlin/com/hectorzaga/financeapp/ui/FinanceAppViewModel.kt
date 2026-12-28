@@ -10,7 +10,11 @@ import com.hectorzaga.financeapp.domain.model.ApprovalStatus
 import com.hectorzaga.financeapp.domain.model.Category
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
 import com.hectorzaga.financeapp.domain.model.LocalUserProfile
+import com.hectorzaga.financeapp.domain.model.OccurrencePayment
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
+import com.hectorzaga.financeapp.domain.model.RecurringFrequency
+import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
+import com.hectorzaga.financeapp.domain.model.RecurringTemplate
 import com.hectorzaga.financeapp.domain.model.ThemeMode
 import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
@@ -29,6 +33,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.YearMonth
 import java.util.UUID
 
 data class FinanceAppUiState(
@@ -42,6 +47,9 @@ data class FinanceAppUiState(
     val categories: List<Category> = emptyList(),
     val paymentMethods: List<PaymentMethod> = emptyList(),
     val transactions: List<Transaction> = emptyList(),
+    val recurringTemplates: List<RecurringTemplate> = emptyList(),
+    val recurringOccurrences: List<RecurringOccurrence> = emptyList(),
+    val occurrencePayments: List<OccurrencePayment> = emptyList(),
     val pendingApprovalsCount: Int = 0,
     val activityLogs: List<ActivityLog> = emptyList()
 )
@@ -80,6 +88,18 @@ class FinanceAppViewModel(
         if (ws == null) flowOf(emptyList()) else repository.observeTransactions(ws.id)
     }
 
+    private val recurringTemplatesFlow = activeWorkspaceFlow.flatMapLatest { ws ->
+        if (ws == null) flowOf(emptyList()) else repository.observeRecurringTemplates(ws.id)
+    }
+
+    private val recurringOccurrencesFlow = activeWorkspaceFlow.flatMapLatest { ws ->
+        if (ws == null) flowOf(emptyList()) else repository.observeRecurringOccurrences(ws.id)
+    }
+
+    private val occurrencePaymentsFlow = activeWorkspaceFlow.flatMapLatest { ws ->
+        if (ws == null) flowOf(emptyList()) else repository.observeOccurrencePayments(ws.id)
+    }
+
     private val activityLogsFlow = activeWorkspaceFlow.flatMapLatest { ws ->
         if (ws == null) flowOf(emptyList()) else repository.observeActivityLogs(ws.id, limit = 30)
     }
@@ -94,25 +114,34 @@ class FinanceAppViewModel(
         BaseSlice(profile, theme, workspaces, activeWs, actorOverride)
     }
 
-    private val domainDataFlow = combine(
+    private val coreDataFlow = combine(
         membersFlow,
         categoriesFlow,
         paymentMethodsFlow,
         transactionsFlow,
         activityLogsFlow
     ) { members, categories, methods, transactions, logs ->
-        DomainSlice(members, categories, methods, transactions, logs)
+        CoreSlice(members, categories, methods, transactions, logs)
+    }
+
+    private val recurringDataFlow = combine(
+        recurringTemplatesFlow,
+        recurringOccurrencesFlow,
+        occurrencePaymentsFlow
+    ) { templates, occurrences, payments ->
+        RecurringSlice(templates, occurrences, payments)
     }
 
     val uiState: StateFlow<FinanceAppUiState> = combine(
         baseStateFlow,
-        domainDataFlow
-    ) { base, data ->
+        coreDataFlow,
+        recurringDataFlow
+    ) { base, core, rec ->
         val activeUserId = base.actorOverrideUserId ?: base.profile.userId
-        val activeMember = data.members.firstOrNull { it.userId == activeUserId }
-            ?: data.members.firstOrNull { it.userId == base.profile.userId }
-            ?: data.members.firstOrNull()
-        val pendingCount = data.transactions.count { it.approvalStatus == ApprovalStatus.PENDING_APPROVAL }
+        val activeMember = core.members.firstOrNull { it.userId == activeUserId }
+            ?: core.members.firstOrNull { it.userId == base.profile.userId }
+            ?: core.members.firstOrNull()
+        val pendingCount = core.transactions.count { it.approvalStatus == ApprovalStatus.PENDING_APPROVAL }
 
         FinanceAppUiState(
             isReady = base.activeWorkspace != null,
@@ -120,13 +149,16 @@ class FinanceAppViewModel(
             themePreferences = base.theme,
             workspaces = base.workspaces,
             activeWorkspace = base.activeWorkspace,
-            members = data.members,
+            members = core.members,
             activeMember = activeMember,
-            categories = data.categories,
-            paymentMethods = data.paymentMethods,
-            transactions = data.transactions,
+            categories = core.categories,
+            paymentMethods = core.paymentMethods,
+            transactions = core.transactions,
+            recurringTemplates = rec.templates,
+            recurringOccurrences = rec.occurrences,
+            occurrencePayments = rec.payments,
             pendingApprovalsCount = pendingCount,
-            activityLogs = data.logs
+            activityLogs = core.logs
         )
     }.stateIn(
         scope = viewModelScope,
@@ -141,11 +173,17 @@ class FinanceAppViewModel(
             if (preferences.activeWorkspaceId.value == null) {
                 preferences.setActiveWorkspaceId(defaultWs.id)
             }
+            val now = YearMonth.now()
+            repository.ensureOccurrencesForMonth(defaultWs.id, now.year, now.monthValue)
         }
     }
 
     fun selectWorkspace(workspaceId: String) {
         preferences.setActiveWorkspaceId(workspaceId)
+        val now = YearMonth.now()
+        viewModelScope.launch {
+            repository.ensureOccurrencesForMonth(workspaceId, now.year, now.monthValue)
+        }
     }
 
     fun createWorkspace(name: String, currency: CurrencyCode, isShared: Boolean) {
@@ -483,6 +521,185 @@ class FinanceAppViewModel(
         }
     }
 
+    // Gastos fijos / recurrentes
+    fun ensureRecurringOccurrencesForMonth(year: Int, month: Int) {
+        val ws = uiState.value.activeWorkspace ?: return
+        viewModelScope.launch {
+            repository.ensureOccurrencesForMonth(ws.id, year, month)
+        }
+    }
+
+    fun createRecurringTemplate(
+        type: TransactionType,
+        name: String,
+        description: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        frequency: RecurringFrequency,
+        customIntervalDays: Int?,
+        startDateEpochDay: Long,
+        endDateEpochDay: Long?,
+        dueDayOfMonth: Int,
+        responsibleUserId: String?,
+        notes: String,
+        visibleMonth: YearMonth
+    ) {
+        val state = uiState.value
+        val ws = state.activeWorkspace ?: return
+        val actor = state.activeMember ?: return
+        if (!actor.role.canManageWorkspace) return
+
+        viewModelScope.launch {
+            runCatching {
+                repository.createRecurringTemplate(
+                    workspaceId = ws.id,
+                    type = type,
+                    name = name,
+                    description = description,
+                    expectedAmountCents = expectedAmountCents,
+                    categoryId = categoryId,
+                    frequency = frequency,
+                    customIntervalDays = customIntervalDays,
+                    startDateEpochDay = startDateEpochDay,
+                    endDateEpochDay = endDateEpochDay,
+                    dueDayOfMonth = dueDayOfMonth,
+                    responsibleUserId = responsibleUserId,
+                    notes = notes,
+                    actorId = actor.userId,
+                    actorName = actor.displayName
+                )
+                repository.ensureOccurrencesForMonth(ws.id, visibleMonth.year, visibleMonth.monthValue)
+                val nowYm = YearMonth.now()
+                if (nowYm != visibleMonth) {
+                    repository.ensureOccurrencesForMonth(ws.id, nowYm.year, nowYm.monthValue)
+                }
+            }.onSuccess {
+                _messages.tryEmit("Gasto recurrente creado")
+            }.onFailure {
+                _messages.tryEmit(it.message ?: "No se pudo crear el gasto recurrente")
+            }
+        }
+    }
+
+    fun updateRecurringTemplate(
+        templateId: String,
+        name: String,
+        description: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        frequency: RecurringFrequency,
+        customIntervalDays: Int?,
+        endDateEpochDay: Long?,
+        dueDayOfMonth: Int,
+        responsibleUserId: String?,
+        isActive: Boolean,
+        notes: String,
+        applyToPendingFromEpochDay: Long?,
+        visibleMonth: YearMonth
+    ) {
+        val state = uiState.value
+        val ws = state.activeWorkspace ?: return
+        val actor = state.activeMember ?: return
+        if (!actor.role.canManageWorkspace) return
+
+        viewModelScope.launch {
+            runCatching {
+                repository.updateRecurringTemplate(
+                    templateId = templateId,
+                    name = name,
+                    description = description,
+                    expectedAmountCents = expectedAmountCents,
+                    categoryId = categoryId,
+                    frequency = frequency,
+                    customIntervalDays = customIntervalDays,
+                    endDateEpochDay = endDateEpochDay,
+                    dueDayOfMonth = dueDayOfMonth,
+                    responsibleUserId = responsibleUserId,
+                    isActive = isActive,
+                    notes = notes,
+                    applyToPendingFromEpochDay = applyToPendingFromEpochDay,
+                    actorId = actor.userId,
+                    actorName = actor.displayName
+                )
+                if (isActive) {
+                    repository.ensureOccurrencesForMonth(ws.id, visibleMonth.year, visibleMonth.monthValue)
+                }
+            }.onSuccess {
+                _messages.tryEmit("Plantilla actualizada (historial preservado)")
+            }.onFailure {
+                _messages.tryEmit(it.message ?: "No se pudo actualizar la plantilla")
+            }
+        }
+    }
+
+    fun toggleRecurringTemplateActive(templateId: String, isActive: Boolean, visibleMonth: YearMonth) {
+        val state = uiState.value
+        val ws = state.activeWorkspace ?: return
+        val actor = state.activeMember ?: return
+        if (!actor.role.canManageWorkspace) return
+
+        viewModelScope.launch {
+            repository.setRecurringTemplateActive(templateId, isActive, actor.userId, actor.displayName)
+            if (isActive) {
+                repository.ensureOccurrencesForMonth(ws.id, visibleMonth.year, visibleMonth.monthValue)
+            }
+            _messages.tryEmit(if (isActive) "Plantilla reactivada" else "Plantilla pausada")
+        }
+    }
+
+    fun recordOccurrencePayment(
+        occurrenceId: String,
+        amountCents: Long,
+        paidOnEpochDay: Long,
+        paymentMethodId: String,
+        notes: String
+    ) {
+        val actor = uiState.value.activeMember ?: return
+        viewModelScope.launch {
+            runCatching {
+                repository.recordOccurrencePayment(
+                    occurrenceId = occurrenceId,
+                    amountCents = amountCents,
+                    paidOnEpochDay = paidOnEpochDay,
+                    paymentMethodId = paymentMethodId,
+                    notes = notes,
+                    actorId = actor.userId,
+                    actorName = actor.displayName,
+                    actorRole = actor.role
+                )
+            }.onSuccess { payment ->
+                val msg = if (payment.approvalStatus == ApprovalStatus.PENDING_APPROVAL) {
+                    "Pago enviado para aprobación del Admin"
+                } else {
+                    "Pago registrado correctamente"
+                }
+                _messages.tryEmit(msg)
+            }.onFailure {
+                _messages.tryEmit(it.message ?: "No se pudo registrar el pago")
+            }
+        }
+    }
+
+    fun setOccurrenceCancelled(occurrenceId: String, cancelled: Boolean) {
+        val actor = uiState.value.activeMember ?: return
+        if (!actor.role.canManageWorkspace) return
+
+        viewModelScope.launch {
+            repository.setOccurrenceCancelled(occurrenceId, cancelled, actor.userId, actor.displayName)
+            _messages.tryEmit(if (cancelled) "Obligación cancelada" else "Obligación reabierta")
+        }
+    }
+
+    fun voidOccurrencePayment(paymentId: String) {
+        val actor = uiState.value.activeMember ?: return
+        if (!actor.role.canManageWorkspace) return
+
+        viewModelScope.launch {
+            repository.voidOccurrencePayment(paymentId, actor.userId, actor.displayName)
+            _messages.tryEmit("Pago anulado y movimiento revertido")
+        }
+    }
+
     fun updateThemeMode(mode: ThemeMode) {
         preferences.updateThemeMode(mode)
     }
@@ -500,12 +717,18 @@ class FinanceAppViewModel(
         val actorOverrideUserId: String?
     )
 
-    private data class DomainSlice(
+    private data class CoreSlice(
         val members: List<WorkspaceMember>,
         val categories: List<Category>,
         val paymentMethods: List<PaymentMethod>,
         val transactions: List<Transaction>,
         val logs: List<ActivityLog>
+    )
+
+    private data class RecurringSlice(
+        val templates: List<RecurringTemplate>,
+        val occurrences: List<RecurringOccurrence>,
+        val payments: List<OccurrencePayment>
     )
 
     companion object {

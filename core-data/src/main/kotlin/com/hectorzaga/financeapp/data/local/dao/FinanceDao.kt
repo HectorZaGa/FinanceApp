@@ -6,7 +6,10 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.hectorzaga.financeapp.data.local.entity.ActivityLogEntity
 import com.hectorzaga.financeapp.data.local.entity.CategoryEntity
+import com.hectorzaga.financeapp.data.local.entity.OccurrencePaymentEntity
 import com.hectorzaga.financeapp.data.local.entity.PaymentMethodEntity
+import com.hectorzaga.financeapp.data.local.entity.RecurringOccurrenceEntity
+import com.hectorzaga.financeapp.data.local.entity.RecurringTemplateEntity
 import com.hectorzaga.financeapp.data.local.entity.TransactionEntity
 import com.hectorzaga.financeapp.data.local.entity.WorkspaceEntity
 import com.hectorzaga.financeapp.data.local.entity.WorkspaceMemberEntity
@@ -183,4 +186,126 @@ interface FinanceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertActivityLog(log: ActivityLogEntity)
+
+    // Recurring templates
+    @Query("SELECT * FROM recurring_templates WHERE workspaceId = :workspaceId ORDER BY isActive DESC, name ASC")
+    fun observeRecurringTemplates(workspaceId: String): Flow<List<RecurringTemplateEntity>>
+
+    @Query("SELECT * FROM recurring_templates WHERE workspaceId = :workspaceId AND isActive = 1")
+    suspend fun getActiveRecurringTemplates(workspaceId: String): List<RecurringTemplateEntity>
+
+    @Query("SELECT * FROM recurring_templates WHERE id = :templateId LIMIT 1")
+    suspend fun getRecurringTemplateById(templateId: String): RecurringTemplateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecurringTemplate(template: RecurringTemplateEntity)
+
+    @Query(
+        """
+        UPDATE recurring_templates
+        SET name = :name,
+            description = :description,
+            expectedAmountCents = :expectedAmountCents,
+            categoryId = :categoryId,
+            frequency = :frequency,
+            customIntervalDays = :customIntervalDays,
+            endDateEpochDay = :endDateEpochDay,
+            dueDayOfMonth = :dueDayOfMonth,
+            responsibleUserId = :responsibleUserId,
+            isActive = :isActive,
+            notes = :notes,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :templateId
+        """
+    )
+    suspend fun updateRecurringTemplate(
+        templateId: String,
+        name: String,
+        description: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        frequency: String,
+        customIntervalDays: Int?,
+        endDateEpochDay: Long?,
+        dueDayOfMonth: Int,
+        responsibleUserId: String?,
+        isActive: Boolean,
+        notes: String,
+        updatedAtMillis: Long
+    )
+
+    @Query("UPDATE recurring_templates SET isActive = :isActive, updatedAtMillis = :updatedAtMillis WHERE id = :templateId")
+    suspend fun setRecurringTemplateActive(templateId: String, isActive: Boolean, updatedAtMillis: Long)
+
+    // Recurring occurrences
+    @Query("SELECT * FROM recurring_occurrences WHERE workspaceId = :workspaceId ORDER BY dueDateEpochDay DESC, titleSnapshot ASC")
+    fun observeRecurringOccurrences(workspaceId: String): Flow<List<RecurringOccurrenceEntity>>
+
+    @Query("SELECT * FROM recurring_occurrences WHERE id = :occurrenceId LIMIT 1")
+    suspend fun getRecurringOccurrenceById(occurrenceId: String): RecurringOccurrenceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRecurringOccurrencesIgnore(occurrences: List<RecurringOccurrenceEntity>)
+
+    @Query(
+        """
+        UPDATE recurring_occurrences
+        SET titleSnapshot = :titleSnapshot,
+            expectedAmountCents = :expectedAmountCents,
+            categoryId = :categoryId,
+            responsibleUserId = :responsibleUserId,
+            updatedAtMillis = :updatedAtMillis
+        WHERE templateId = :templateId
+          AND status = 'PENDING'
+          AND paidAmountCents = 0
+          AND dueDateEpochDay >= :fromEpochDay
+        """
+    )
+    suspend fun updatePendingOccurrencesFrom(
+        templateId: String,
+        fromEpochDay: Long,
+        titleSnapshot: String,
+        expectedAmountCents: Long,
+        categoryId: String,
+        responsibleUserId: String?,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        """
+        UPDATE recurring_occurrences
+        SET paidAmountCents = :paidAmountCents,
+            status = :status,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :occurrenceId
+        """
+    )
+    suspend fun updateOccurrencePaymentTotals(
+        occurrenceId: String,
+        paidAmountCents: Long,
+        status: String,
+        updatedAtMillis: Long
+    )
+
+    // Occurrence payments
+    @Query("SELECT * FROM occurrence_payments WHERE workspaceId = :workspaceId ORDER BY paidOnEpochDay DESC, createdAtMillis DESC")
+    fun observeOccurrencePayments(workspaceId: String): Flow<List<OccurrencePaymentEntity>>
+
+    @Query("SELECT * FROM occurrence_payments WHERE id = :paymentId LIMIT 1")
+    suspend fun getOccurrencePaymentById(paymentId: String): OccurrencePaymentEntity?
+
+    @Query("SELECT * FROM occurrence_payments WHERE transactionId = :transactionId LIMIT 1")
+    suspend fun getOccurrencePaymentByTransactionId(transactionId: String): OccurrencePaymentEntity?
+
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM occurrence_payments WHERE occurrenceId = :occurrenceId AND approvalStatus = 'APPROVED'")
+    suspend fun sumApprovedPaymentsForOccurrence(occurrenceId: String): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOccurrencePayment(payment: OccurrencePaymentEntity)
+
+    @Query("UPDATE occurrence_payments SET approvalStatus = :status WHERE transactionId = :transactionId")
+    suspend fun updateOccurrencePaymentApprovalByTx(transactionId: String, status: String)
+
+    @Query("DELETE FROM occurrence_payments WHERE id = :paymentId")
+    suspend fun deleteOccurrencePayment(paymentId: String)
 }
