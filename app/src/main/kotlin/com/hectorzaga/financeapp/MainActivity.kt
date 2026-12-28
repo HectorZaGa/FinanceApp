@@ -2,6 +2,7 @@ package com.hectorzaga.financeapp
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -35,8 +36,10 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -55,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hectorzaga.financeapp.data.remote.WorkerSyncClient
@@ -137,7 +142,8 @@ class MainActivity : ComponentActivity() {
             ) {
                 FinanceAppRoot(
                     uiState = uiState,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    onExitApp = { finish() }
                 )
             }
         }
@@ -160,12 +166,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun FinanceAppRoot(
     uiState: FinanceAppUiState,
-    viewModel: FinanceAppViewModel
+    viewModel: FinanceAppViewModel,
+    onExitApp: () -> Unit
 ) {
+    val context = LocalContext.current
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.DASHBOARD.ordinal) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
     var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
+    var lastBackPressTime by remember { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viewModel) {
@@ -176,6 +185,16 @@ private fun FinanceAppRoot(
 
     BackHandler(enabled = showSettings) {
         showSettings = false
+    }
+
+    BackHandler(enabled = !showSettings) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressTime < 2000L) {
+            onExitApp()
+        } else {
+            lastBackPressTime = now
+            Toast.makeText(context, "Presiona atrás de nuevo para salir", Toast.LENGTH_SHORT).show()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -280,6 +299,7 @@ private fun FinanceAppRoot(
                         FinanceTopBar(
                             uiState = uiState,
                             onOpenWorkspacePicker = { showWorkspaceSheet = true },
+                            onQuickSync = viewModel::syncActiveWorkspace,
                             onOpenSettings = { showSettings = true }
                         )
                     },
@@ -329,6 +349,7 @@ private fun FinanceAppRoot(
                                 uiState = uiState,
                                 onSelectWorkspace = viewModel::selectWorkspace,
                                 onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
+                                onRenameWorkspace = viewModel::renameActiveWorkspace,
                                 onAddMember = viewModel::addMember,
                                 onUpdateMemberRole = viewModel::updateMemberRole,
                                 onRemoveMember = viewModel::removeMember,
@@ -486,8 +507,10 @@ private fun FinanceAppRoot(
 private fun FinanceTopBar(
     uiState: FinanceAppUiState,
     onOpenWorkspacePicker: () -> Unit,
+    onQuickSync: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val isLinkedRemote = !uiState.activeWorkspace?.inviteCode.isNullOrBlank()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -534,19 +557,50 @@ private fun FinanceTopBar(
             )
         }
 
-        IconButton(
-            onClick = onOpenSettings,
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(FinanceTheme.colors.surfaceCard)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = "Configuración",
-                tint = FinanceTheme.colors.textPrimary,
-                modifier = Modifier.size(22.dp)
-            )
+            if (isLinkedRemote) {
+                IconButton(
+                    onClick = onQuickSync,
+                    enabled = !uiState.isSyncBusy,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(FinanceTheme.colors.surfaceCard)
+                ) {
+                    if (uiState.isSyncBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = FinanceTheme.colors.accentContent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Sync,
+                            contentDescription = "Sincronizar espacio",
+                            tint = FinanceTheme.colors.accentContent,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(FinanceTheme.colors.surfaceCard)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Configuración",
+                    tint = FinanceTheme.colors.textPrimary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     }
 }

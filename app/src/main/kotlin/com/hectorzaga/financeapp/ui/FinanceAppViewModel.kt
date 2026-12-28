@@ -237,6 +237,20 @@ class FinanceAppViewModel(
         }
     }
 
+    fun renameActiveWorkspace(newName: String) {
+        val state = uiState.value
+        val ws = state.activeWorkspace ?: return
+        val actor = state.activeMember ?: return
+        if (!actor.role.canManageWorkspace) return
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed == ws.name) return
+
+        viewModelScope.launch {
+            repository.renameWorkspace(ws.id, trimmed, actor.userId, actor.displayName)
+            _messages.tryEmit("Espacio renombrado a \"$trimmed\"")
+        }
+    }
+
     fun addMember(displayName: String, role: WorkspaceRole) {
         val state = uiState.value
         val ws = state.activeWorkspace ?: return

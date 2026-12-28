@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -80,6 +82,7 @@ fun SpacesScreen(
     uiState: FinanceAppUiState,
     onSelectWorkspace: (String) -> Unit,
     onOpenCreateWorkspace: () -> Unit,
+    onRenameWorkspace: (String) -> Unit,
     onAddMember: (String, WorkspaceRole) -> Unit,
     onUpdateMemberRole: (String, WorkspaceRole) -> Unit,
     onRemoveMember: (String) -> Unit,
@@ -99,6 +102,8 @@ fun SpacesScreen(
     var showAddMemberDialog by remember { mutableStateOf(false) }
     var showCreateInviteDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var memberToRemove by remember { mutableStateOf<WorkspaceMember?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -115,11 +120,29 @@ fun SpacesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activeWorkspace.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = FinanceTheme.colors.textPrimary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = activeWorkspace.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                            if (isAdmin) {
+                                IconButton(
+                                    onClick = { showRenameDialog = true },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Renombrar espacio",
+                                        tint = FinanceTheme.colors.textMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "Moneda fija: ${activeWorkspace.currency.displayName}",
@@ -145,7 +168,7 @@ fun SpacesScreen(
                         canManage = isAdmin,
                         avatarColor = avatarPaletteColor(index),
                         onChangeRole = { newRole -> onUpdateMemberRole(member.userId, newRole) },
-                        onRemove = { onRemoveMember(member.userId) },
+                        onRemove = { memberToRemove = member },
                         onSelectAsActor = { onSwitchActiveActor(member.userId) }
                     )
                 }
@@ -335,6 +358,87 @@ fun SpacesScreen(
             onConfirm = { name, role ->
                 onAddMember(name, role)
                 showAddMemberDialog = false
+            }
+        )
+    }
+
+    if (showRenameDialog) {
+        var newName by remember(activeWorkspace.name) { mutableStateOf(activeWorkspace.name) }
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            containerColor = FinanceTheme.colors.surfaceCard,
+            title = {
+                Text(
+                    text = "Renombrar espacio",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Nombre del espacio") },
+                    singleLine = true,
+                    shape = FinanceTheme.inputShape,
+                    colors = FinanceTheme.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRenameWorkspace(newName)
+                        showRenameDialog = false
+                    },
+                    enabled = newName.trim().isNotEmpty() && newName.trim() != activeWorkspace.name,
+                    colors = FinanceTheme.filledButtonColors(),
+                    shape = FinanceTheme.inputShape
+                ) { Text("Guardar") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showRenameDialog = false }, shape = FinanceTheme.inputShape) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    memberToRemove?.let { target ->
+        AlertDialog(
+            onDismissRequest = { memberToRemove = null },
+            containerColor = FinanceTheme.colors.surfaceCard,
+            title = {
+                Text(
+                    text = "Eliminar miembro",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Seguro que deseas quitar a \"${target.displayName}\" de este espacio financiero?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRemoveMember(target.userId)
+                        memberToRemove = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FinanceTheme.colors.negative,
+                        contentColor = Color.White
+                    ),
+                    shape = FinanceTheme.inputShape
+                ) { Text("Eliminar") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { memberToRemove = null }, shape = FinanceTheme.inputShape) {
+                    Text("Cancelar")
+                }
             }
         )
     }

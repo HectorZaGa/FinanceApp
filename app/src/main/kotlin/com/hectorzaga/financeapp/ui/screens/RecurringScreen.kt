@@ -27,7 +27,9 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -143,6 +145,7 @@ fun RecurringScreen(
     var editingTemplate by remember { mutableStateOf<RecurringTemplate?>(null) }
     var payingOccurrence by remember { mutableStateOf<RecurringOccurrence?>(null) }
     var detailOccurrence by remember { mutableStateOf<RecurringOccurrence?>(null) }
+    var paymentToVoid by remember { mutableStateOf<OccurrencePayment?>(null) }
 
     LaunchedEffect(activeWorkspace.id, visibleMonth) {
         onEnsureMonth(visibleMonth.year, visibleMonth.monthValue)
@@ -449,8 +452,47 @@ fun RecurringScreen(
                 onSetOccurrenceCancelled(freshOcc.id, freshOcc.status != OccurrenceStatus.CANCELLED)
                 detailOccurrence = null
             },
-            onVoidPayment = { paymentId ->
-                onVoidPayment(paymentId)
+            onVoidPayment = { payment ->
+                paymentToVoid = payment
+            }
+        )
+    }
+
+    paymentToVoid?.let { targetPay ->
+        AlertDialog(
+            onDismissRequest = { paymentToVoid = null },
+            containerColor = FinanceTheme.colors.surfaceCard,
+            title = {
+                Text(
+                    text = "Anular pago registrado",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Seguro que deseas anular este pago de ${currency.formatCents(targetPay.amountCents)}? Se eliminará el gasto asociado y se recalculará el saldo de la obligación.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onVoidPayment(targetPay.id)
+                        paymentToVoid = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FinanceTheme.colors.negative,
+                        contentColor = androidx.compose.ui.graphics.Color.White
+                    ),
+                    shape = FinanceTheme.inputShape
+                ) { Text("Anular pago") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { paymentToVoid = null }, shape = FinanceTheme.inputShape) {
+                    Text("Cancelar")
+                }
             }
         )
     }
@@ -686,7 +728,7 @@ private fun OccurrenceDetailSheet(
     onDismiss: () -> Unit,
     onRecordPayment: () -> Unit,
     onToggleCancel: () -> Unit,
-    onVoidPayment: (String) -> Unit
+    onVoidPayment: (OccurrencePayment) -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -764,7 +806,7 @@ private fun OccurrenceDetailSheet(
                             }
                             if (isAdmin) {
                                 IconButton(
-                                    onClick = { onVoidPayment(pay.id) },
+                                    onClick = { onVoidPayment(pay) },
                                     modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(

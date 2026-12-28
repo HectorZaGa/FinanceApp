@@ -23,6 +23,8 @@ android {
 
     buildTypes {
         release {
+            // Firma temporal con debug.keystore para permitir instalar builds locales de prueba
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
