@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +45,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,11 +73,13 @@ import com.hectorzaga.financeapp.ui.FinanceAppViewModel
 import com.hectorzaga.financeapp.ui.components.FinanceSlidingNavigationBar
 import com.hectorzaga.financeapp.ui.components.NavTabItem
 import com.hectorzaga.financeapp.ui.components.StatusPill
+import com.hectorzaga.financeapp.ui.screens.MovementsScreen
 import com.hectorzaga.financeapp.ui.screens.PhasePlaceholderScreen
 import com.hectorzaga.financeapp.ui.screens.SettingsScreen
 import com.hectorzaga.financeapp.ui.screens.SpacesScreen
 import com.hectorzaga.financeapp.ui.theme.FinanceAppTheme
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
 
@@ -134,155 +137,175 @@ private fun FinanceAppRoot(
     uiState: FinanceAppUiState,
     viewModel: FinanceAppViewModel
 ) {
-    var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.SPACES.ordinal) }
+    var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.MOVEMENTS.ordinal) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
     var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collectLatest { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     BackHandler(enabled = showSettings) {
         showSettings = false
     }
 
-    AnimatedContent(
-        targetState = showSettings,
-        label = "SettingsTransition"
-    ) { inSettings ->
-        if (inSettings) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(FinanceTheme.colors.canvas)
-                    .statusBarsPadding()
-            ) {
-                SettingsScreen(
-                    uiState = uiState,
-                    onBack = { showSettings = false },
-                    onSelectThemeMode = viewModel::updateThemeMode,
-                    onSaveProfileName = viewModel::updateProfileName
-                )
-            }
-        } else {
-            val pagerState = rememberPagerState(
-                initialPage = selectedTabIndex,
-                pageCount = { MainTab.entries.size }
-            )
-            var pendingTargetPage by remember { mutableStateOf<Int?>(null) }
-            var directJump by remember { mutableStateOf<DirectTabJump?>(null) }
-            val directJumpProgress = remember { Animatable(0f) }
-
-            LaunchedEffect(pagerState) {
-                snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
-                    .distinctUntilChanged()
-                    .collect { (settled, scrolling) ->
-                        if (!scrolling && pendingTargetPage == null && directJump == null && selectedTabIndex != settled) {
-                            selectedTabIndex = settled
-                        }
-                    }
-            }
-
-            LaunchedEffect(selectedTabIndex) {
-                val targetPage = selectedTabIndex
-                val startPage = pagerState.currentPage
-                if (startPage != targetPage || pagerState.currentPageOffsetFraction != 0f) {
-                    pendingTargetPage = targetPage
-                    try {
-                        if (abs(targetPage - startPage) >= 2 && directJump == null) {
-                            directJump = DirectTabJump(startPage, targetPage)
-                            directJumpProgress.snapTo(0f)
-                            pagerState.scrollToPage(targetPage)
-                            directJumpProgress.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                            )
-                        } else {
-                            directJump = null
-                            pagerState.animateScrollToPage(
-                                page = targetPage,
-                                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
-                            )
-                        }
-                    } finally {
-                        if (pendingTargetPage == targetPage) {
-                            pendingTargetPage = null
-                            directJump = null
-                        }
-                    }
-                }
-            }
-
-            val navOffsetProvider: () -> Float = {
-                directJump?.let { jump ->
-                    jump.fromPage + (jump.toPage - jump.fromPage) * directJumpProgress.value
-                } ?: (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                    .coerceIn(0f, (MainTab.entries.size - 1).toFloat())
-            }
-
-            val navItems = remember {
-                MainTab.entries.map { NavTabItem(label = it.label, icon = it.icon) }
-            }
-
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = FinanceTheme.colors.canvas,
-                topBar = {
-                    FinanceTopBar(
-                        uiState = uiState,
-                        onOpenWorkspacePicker = { showWorkspaceSheet = true },
-                        onOpenSettings = { showSettings = true }
-                    )
-                },
-                bottomBar = {
-                    FinanceSlidingNavigationBar(
-                        tabs = navItems,
-                        animatedPageOffsetProvider = navOffsetProvider,
-                        onTabSelected = { selectedTabIndex = it }
-                    )
-                }
-            ) { innerPadding ->
-                HorizontalPager(
-                    state = pagerState,
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = showSettings,
+            label = "SettingsTransition"
+        ) { inSettings ->
+            if (inSettings) {
+                Scaffold(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(innerPadding)
-                ) { page ->
-                    when (MainTab.entries[page]) {
-                        MainTab.DASHBOARD -> PhasePlaceholderScreen(
-                            title = "Resumen financiero",
-                            subtitle = "KPIs del mes, evolución de ingresos vs. gastos y próximos vencimientos.",
-                            phaseLabel = "Fase 5",
-                            icon = Icons.Rounded.Dashboard,
-                            uiState = uiState
-                        )
-                        MainTab.MOVEMENTS -> PhasePlaceholderScreen(
-                            title = "Movimientos",
-                            subtitle = "Registro rápido de ingresos y gastos con bandeja de aprobaciones para Editores.",
-                            phaseLabel = "Fase 3",
-                            icon = Icons.Rounded.SwapHoriz,
-                            uiState = uiState
-                        )
-                        MainTab.RECURRING -> PhasePlaceholderScreen(
-                            title = "Gastos fijos",
-                            subtitle = "Plantillas recurrentes, obligaciones mensuales y pagos totales o parciales.",
-                            phaseLabel = "Fase 4",
-                            icon = Icons.Rounded.CalendarMonth,
-                            uiState = uiState
-                        )
-                        MainTab.STATS -> PhasePlaceholderScreen(
-                            title = "Estadísticas",
-                            subtitle = "Comparativas entre períodos, ranking por categoría, ahorro y exportación CSV.",
-                            phaseLabel = "Fase 5",
-                            icon = Icons.Rounded.BarChart,
-                            uiState = uiState
-                        )
-                        MainTab.SPACES -> SpacesScreen(
+                        .statusBarsPadding(),
+                    containerColor = FinanceTheme.colors.canvas,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+                ) { padding ->
+                    SettingsScreen(
+                        uiState = uiState,
+                        onBack = { showSettings = false },
+                        onSelectThemeMode = viewModel::updateThemeMode,
+                        onSaveProfileName = viewModel::updateProfileName,
+                        onCreateCategory = viewModel::createCategory,
+                        onUpdateCategory = viewModel::updateCategory,
+                        onToggleCategoryActive = viewModel::toggleCategoryActive,
+                        onDeleteCategoryIfUnused = viewModel::deleteCategoryIfUnused,
+                        onCreatePaymentMethod = viewModel::createPaymentMethod,
+                        onUpdatePaymentMethod = viewModel::updatePaymentMethod,
+                        onTogglePaymentMethodActive = viewModel::togglePaymentMethodActive,
+                        onDeletePaymentMethodIfUnused = viewModel::deletePaymentMethodIfUnused,
+                        modifier = Modifier.padding(padding)
+                    )
+                }
+            } else {
+                val pagerState = rememberPagerState(
+                    initialPage = selectedTabIndex,
+                    pageCount = { MainTab.entries.size }
+                )
+                var pendingTargetPage by remember { mutableStateOf<Int?>(null) }
+                var directJump by remember { mutableStateOf<DirectTabJump?>(null) }
+                val directJumpProgress = remember { Animatable(0f) }
+
+                LaunchedEffect(pagerState) {
+                    snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+                        .distinctUntilChanged()
+                        .collect { (settled, scrolling) ->
+                            if (!scrolling && pendingTargetPage == null && directJump == null && selectedTabIndex != settled) {
+                                selectedTabIndex = settled
+                            }
+                        }
+                }
+
+                LaunchedEffect(selectedTabIndex) {
+                    val targetPage = selectedTabIndex
+                    val startPage = pagerState.currentPage
+                    if (startPage != targetPage || pagerState.currentPageOffsetFraction != 0f) {
+                        pendingTargetPage = targetPage
+                        try {
+                            if (abs(targetPage - startPage) >= 2 && directJump == null) {
+                                directJump = DirectTabJump(startPage, targetPage)
+                                directJumpProgress.snapTo(0f)
+                                pagerState.scrollToPage(targetPage)
+                                directJumpProgress.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                                )
+                            } else {
+                                directJump = null
+                                pagerState.animateScrollToPage(
+                                    page = targetPage,
+                                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                                )
+                            }
+                        } finally {
+                            if (pendingTargetPage == targetPage) {
+                                pendingTargetPage = null
+                                directJump = null
+                            }
+                        }
+                    }
+                }
+
+                val navOffsetProvider: () -> Float = {
+                    directJump?.let { jump ->
+                        jump.fromPage + (jump.toPage - jump.fromPage) * directJumpProgress.value
+                    } ?: (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                        .coerceIn(0f, (MainTab.entries.size - 1).toFloat())
+                }
+
+                val navItems = remember {
+                    MainTab.entries.map { NavTabItem(label = it.label, icon = it.icon) }
+                }
+
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = FinanceTheme.colors.canvas,
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    topBar = {
+                        FinanceTopBar(
                             uiState = uiState,
-                            onSelectWorkspace = viewModel::selectWorkspace,
-                            onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
-                            onAddMember = viewModel::addMember,
-                            onUpdateMemberRole = viewModel::updateMemberRole,
-                            onRemoveMember = viewModel::removeMember,
-                            onSwitchActiveActor = viewModel::switchActiveActor
+                            onOpenWorkspacePicker = { showWorkspaceSheet = true },
+                            onOpenSettings = { showSettings = true }
                         )
+                    },
+                    bottomBar = {
+                        FinanceSlidingNavigationBar(
+                            tabs = navItems,
+                            animatedPageOffsetProvider = navOffsetProvider,
+                            onTabSelected = { selectedTabIndex = it }
+                        )
+                    }
+                ) { innerPadding ->
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) { page ->
+                        when (MainTab.entries[page]) {
+                            MainTab.DASHBOARD -> PhasePlaceholderScreen(
+                                title = "Resumen financiero",
+                                subtitle = "KPIs del mes, evolución de ingresos vs. gastos y próximos vencimientos.",
+                                phaseLabel = "Fase 5",
+                                icon = Icons.Rounded.Dashboard,
+                                uiState = uiState
+                            )
+                            MainTab.MOVEMENTS -> MovementsScreen(
+                                uiState = uiState,
+                                onCreateTransaction = viewModel::createTransaction,
+                                onUpdateTransaction = viewModel::updateTransaction,
+                                onDeleteTransaction = viewModel::deleteTransaction,
+                                onReviewTransaction = viewModel::reviewTransaction
+                            )
+                            MainTab.RECURRING -> PhasePlaceholderScreen(
+                                title = "Gastos fijos",
+                                subtitle = "Plantillas recurrentes, obligaciones mensuales y pagos totales o parciales.",
+                                phaseLabel = "Fase 4",
+                                icon = Icons.Rounded.CalendarMonth,
+                                uiState = uiState
+                            )
+                            MainTab.STATS -> PhasePlaceholderScreen(
+                                title = "Estadísticas",
+                                subtitle = "Comparativas entre períodos, ranking por categoría, ahorro y exportación CSV.",
+                                phaseLabel = "Fase 5",
+                                icon = Icons.Rounded.BarChart,
+                                uiState = uiState
+                            )
+                            MainTab.SPACES -> SpacesScreen(
+                                uiState = uiState,
+                                onSelectWorkspace = viewModel::selectWorkspace,
+                                onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
+                                onAddMember = viewModel::addMember,
+                                onUpdateMemberRole = viewModel::updateMemberRole,
+                                onRemoveMember = viewModel::removeMember,
+                                onSwitchActiveActor = viewModel::switchActiveActor
+                            )
+                        }
                     }
                 }
             }

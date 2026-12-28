@@ -2,6 +2,7 @@ package com.hectorzaga.financeapp.domain.rules
 
 import com.hectorzaga.financeapp.domain.model.ApprovalStatus
 import com.hectorzaga.financeapp.domain.model.OccurrenceStatus
+import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import java.time.LocalDate
 import java.time.YearMonth
@@ -20,6 +21,34 @@ object FinanceRules {
             ApprovalStatus.APPROVED
         }
     }
+
+    fun canEditTransaction(
+        transaction: Transaction,
+        actorId: String,
+        actorRole: WorkspaceRole
+    ): Boolean = when (actorRole) {
+        WorkspaceRole.ADMIN -> true
+        WorkspaceRole.EDITOR -> transaction.createdBy == actorId &&
+            transaction.approvalStatus != ApprovalStatus.APPROVED
+        WorkspaceRole.VIEWER -> false
+    }
+
+    fun canDeleteTransaction(
+        transaction: Transaction,
+        actorId: String,
+        actorRole: WorkspaceRole
+    ): Boolean = when (actorRole) {
+        WorkspaceRole.ADMIN -> transaction.recurringOccurrenceId == null
+        WorkspaceRole.EDITOR -> transaction.createdBy == actorId &&
+            transaction.approvalStatus != ApprovalStatus.APPROVED &&
+            transaction.recurringOccurrenceId == null
+        WorkspaceRole.VIEWER -> false
+    }
+
+    fun canReviewTransaction(
+        transaction: Transaction,
+        actorRole: WorkspaceRole
+    ): Boolean = actorRole.canApproveRecords && transaction.approvalStatus == ApprovalStatus.PENDING_APPROVAL
 
     fun resolveOccurrenceStatus(
         expectedAmountCents: Long,

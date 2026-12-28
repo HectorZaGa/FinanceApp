@@ -1,0 +1,472 @@
+package com.hectorzaga.financeapp.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.hectorzaga.financeapp.domain.model.Category
+import com.hectorzaga.financeapp.domain.model.CurrencyCode
+import com.hectorzaga.financeapp.domain.model.PaymentMethod
+import com.hectorzaga.financeapp.domain.model.Transaction
+import com.hectorzaga.financeapp.domain.model.TransactionType
+import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.domain.rules.FinanceRules
+import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
+import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val shortDateFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale("es", "PE"))
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TransactionFormSheet(
+    currency: CurrencyCode,
+    categories: List<Category>,
+    paymentMethods: List<PaymentMethod>,
+    actorRole: WorkspaceRole,
+    editingTransaction: Transaction? = null,
+    onDismiss: () -> Unit,
+    onSubmit: (
+        type: TransactionType,
+        description: String,
+        amountCents: Long,
+        occurredOnEpochDay: Long,
+        categoryId: String,
+        paymentMethodId: String,
+        notes: String
+    ) -> Unit
+) {
+    val todayEpochDay = remember { LocalDate.now().toEpochDay() }
+    var type by remember(editingTransaction) {
+        mutableStateOf(editingTransaction?.type ?: TransactionType.EXPENSE)
+    }
+    var description by remember(editingTransaction) {
+        mutableStateOf(editingTransaction?.description ?: "")
+    }
+    var amountText by remember(editingTransaction) {
+        mutableStateOf(
+            editingTransaction?.let {
+                String.format(Locale.US, "%.2f", it.amountCents / 100.0)
+            } ?: ""
+        )
+    }
+    var occurredOnEpochDay by remember(editingTransaction) {
+        mutableLongStateOf(editingTransaction?.occurredOnEpochDay ?: todayEpochDay)
+    }
+    var notes by remember(editingTransaction) {
+        mutableStateOf(editingTransaction?.notes ?: "")
+    }
+
+    val availableCategories = remember(categories, type, editingTransaction) {
+        categories.filter { cat ->
+            cat.type == type && (cat.isActive || cat.id == editingTransaction?.categoryId)
+        }
+    }
+    val availableMethods = remember(paymentMethods, editingTransaction) {
+        paymentMethods.filter { pm ->
+            pm.isActive || pm.id == editingTransaction?.paymentMethodId
+        }
+    }
+
+    var selectedCategoryId by remember(editingTransaction) {
+        mutableStateOf(editingTransaction?.categoryId ?: "")
+    }
+    var selectedMethodId by remember(editingTransaction) {
+        mutableStateOf(editingTransaction?.paymentMethodId ?: "")
+    }
+
+    LaunchedEffect(availableCategories) {
+        if (availableCategories.none { it.id == selectedCategoryId }) {
+            selectedCategoryId = availableCategories.firstOrNull()?.id ?: ""
+        }
+    }
+    LaunchedEffect(availableMethods) {
+        if (availableMethods.none { it.id == selectedMethodId }) {
+            selectedMethodId = availableMethods.firstOrNull()?.id ?: ""
+        }
+    }
+
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    val parsedCents = FinanceRules.parseAmountToCents(amountText)
+    val isAmountValid = parsedCents != null && parsedCents > 0L
+    val canSave = description.trim().isNotEmpty() &&
+        isAmountValid &&
+        selectedCategoryId.isNotEmpty() &&
+        selectedMethodId.isNotEmpty()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = FinanceTheme.colors.surfaceCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = if (editingTransaction == null) "Nuevo movimiento" else "Editar movimiento",
+                style = MaterialTheme.typography.titleLarge,
+                color = FinanceTheme.colors.textPrimary
+            )
+
+            if (actorRole.requiresAdminApproval) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(FinanceTheme.colors.pendingSoft)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = FinanceTheme.colors.pending,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Como Editor, este registro quedará pendiente hasta que un Admin lo apruebe.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FinanceTheme.colors.pending
+                    )
+                }
+            }
+
+            // Tipo: Gasto / Ingreso
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TypeToggleButton(
+                    label = "Gasto",
+                    selected = type == TransactionType.EXPENSE,
+                    activeColor = FinanceTheme.colors.negative,
+                    activeBg = FinanceTheme.colors.negativeSoft,
+                    onClick = { type = TransactionType.EXPENSE },
+                    modifier = Modifier.weight(1f)
+                )
+                TypeToggleButton(
+                    label = "Ingreso",
+                    selected = type == TransactionType.INCOME,
+                    activeColor = FinanceTheme.colors.positive,
+                    activeBg = FinanceTheme.colors.positiveSoft,
+                    onClick = { type = TransactionType.INCOME },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { input ->
+                    if (input.isEmpty() || Regex("^\\d*[.,]?\\d{0,2}$").matches(input)) {
+                        amountText = input
+                    }
+                },
+                label = { Text("Importe (${currency.symbol})") },
+                prefix = {
+                    Text(
+                        text = "${currency.symbol} ",
+                        fontWeight = FontWeight.SemiBold,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                shape = FinanceTheme.inputShape,
+                colors = FinanceTheme.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("Descripción") },
+                placeholder = {
+                    Text(
+                        if (type == TransactionType.EXPENSE) "Ej. Supermercado, Internet"
+                        else "Ej. Sueldo, Proyecto freelance"
+                    )
+                },
+                singleLine = true,
+                shape = FinanceTheme.inputShape,
+                colors = FinanceTheme.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Fecha rápida + selector
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Fecha",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = FinanceTheme.colors.textMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = occurredOnEpochDay == todayEpochDay,
+                        onClick = { occurredOnEpochDay = todayEpochDay },
+                        label = { Text("Hoy") }
+                    )
+                    FilterChip(
+                        selected = occurredOnEpochDay == todayEpochDay - 1L,
+                        onClick = { occurredOnEpochDay = todayEpochDay - 1L },
+                        label = { Text("Ayer") }
+                    )
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        shape = FinanceTheme.inputShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarToday,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = LocalDate.ofEpochDay(occurredOnEpochDay).format(shortDateFormatter),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Categoría
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Categoría",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = FinanceTheme.colors.textMuted
+                )
+                if (availableCategories.isEmpty()) {
+                    Text(
+                        text = "No hay categorías activas para este tipo.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FinanceTheme.colors.negative
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        availableCategories.forEach { cat ->
+                            val catColor = CategoryIconHelper.parseColor(cat.colorHex)
+                            FilterChip(
+                                selected = cat.id == selectedCategoryId,
+                                onClick = { selectedCategoryId = cat.id },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(catColor.copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = CategoryIconHelper.iconFor(cat.iconKey),
+                                            contentDescription = null,
+                                            tint = catColor,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                },
+                                label = { Text(cat.name) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Método de pago
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (type == TransactionType.INCOME) "Método de recepción" else "Método de pago",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = FinanceTheme.colors.textMuted
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availableMethods.forEach { pm ->
+                        FilterChip(
+                            selected = pm.id == selectedMethodId,
+                            onClick = { selectedMethodId = pm.id },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = CategoryIconHelper.iconFor(pm.iconKey),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(pm.name) }
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("Observaciones (opcional)") },
+                maxLines = 3,
+                shape = FinanceTheme.inputShape,
+                colors = FinanceTheme.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cancelar")
+                }
+                Button(
+                    onClick = {
+                        val cents = parsedCents ?: return@Button
+                        onSubmit(
+                            type,
+                            description.trim(),
+                            cents,
+                            occurredOnEpochDay,
+                            selectedCategoryId,
+                            selectedMethodId,
+                            notes.trim()
+                        )
+                    },
+                    enabled = canSave,
+                    colors = FinanceTheme.filledButtonColors(),
+                    border = FinanceTheme.filledButtonBorder(),
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (editingTransaction == null) "Guardar" else "Actualizar")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showDatePicker) {
+        val initialMillis = LocalDate.ofEpochDay(occurredOnEpochDay)
+            .atStartOfDay(ZoneOffset.UTC)
+            .toInstant()
+            .toEpochMilli()
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            occurredOnEpochDay = Instant.ofEpochMilli(millis)
+                                .atZone(ZoneOffset.UTC)
+                                .toLocalDate()
+                                .toEpochDay()
+                        }
+                        showDatePicker = false
+                    }
+                ) {
+                    Text("Aceptar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("Cancelar")
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+}
+
+@Composable
+private fun TypeToggleButton(
+    label: String,
+    selected: Boolean,
+    activeColor: androidx.compose.ui.graphics.Color,
+    activeBg: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(FinanceTheme.inputShape)
+            .background(if (selected) activeBg else FinanceTheme.colors.surfaceElevated)
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) activeColor else FinanceTheme.colors.textMuted
+        )
+    }
+}

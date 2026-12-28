@@ -230,6 +230,259 @@ class LocalFinanceRepository(
         }
     }
 
+    // Categorías
+    override suspend fun createCategory(
+        workspaceId: String,
+        name: String,
+        description: String,
+        iconKey: String,
+        colorHex: String,
+        type: TransactionType,
+        actorId: String,
+        actorName: String
+    ): Category {
+        val trimmedName = name.trim()
+        require(trimmedName.isNotEmpty()) { "El nombre de la categoría es obligatorio." }
+        val now = System.currentTimeMillis()
+        val entity = CategoryEntity(
+            id = UUID.randomUUID().toString(),
+            workspaceId = workspaceId,
+            name = trimmedName,
+            description = description.trim(),
+            iconKey = iconKey,
+            colorHex = colorHex,
+            type = type.name,
+            isActive = true
+        )
+        database.withTransaction {
+            dao.insertCategory(entity)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "category",
+                    entityId = entity.id,
+                    action = "created",
+                    summary = "Creó categoría \"$trimmedName\"",
+                    createdAtMillis = now
+                )
+            )
+        }
+        return entity.toDomain()
+    }
+
+    override suspend fun updateCategory(
+        categoryId: String,
+        name: String,
+        description: String,
+        iconKey: String,
+        colorHex: String,
+        actorId: String,
+        actorName: String
+    ) {
+        val existing = dao.getCategoryById(categoryId) ?: return
+        val trimmedName = name.trim()
+        require(trimmedName.isNotEmpty()) { "El nombre de la categoría es obligatorio." }
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            dao.updateCategory(categoryId, trimmedName, description.trim(), iconKey, colorHex)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = existing.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "category",
+                    entityId = categoryId,
+                    action = "updated",
+                    summary = "Actualizó categoría \"$trimmedName\"",
+                    createdAtMillis = now
+                )
+            )
+        }
+    }
+
+    override suspend fun setCategoryActive(
+        categoryId: String,
+        isActive: Boolean,
+        actorId: String,
+        actorName: String
+    ) {
+        val existing = dao.getCategoryById(categoryId) ?: return
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            dao.setCategoryActive(categoryId, isActive)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = existing.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "category",
+                    entityId = categoryId,
+                    action = if (isActive) "activated" else "deactivated",
+                    summary = "${if (isActive) "Activó" else "Desactivó"} categoría \"${existing.name}\"",
+                    createdAtMillis = now
+                )
+            )
+        }
+    }
+
+    override suspend fun deleteCategoryIfUnused(
+        categoryId: String,
+        actorId: String,
+        actorName: String
+    ): Boolean {
+        val existing = dao.getCategoryById(categoryId) ?: return false
+        return database.withTransaction {
+            val txCount = dao.countTransactionsForCategory(categoryId)
+            val tplCount = dao.countTemplatesForCategory(categoryId)
+            if (txCount > 0 || tplCount > 0) {
+                false
+            } else {
+                dao.deleteCategory(categoryId)
+                dao.insertActivityLog(
+                    ActivityLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        workspaceId = existing.workspaceId,
+                        actorId = actorId,
+                        actorName = actorName,
+                        entityType = "category",
+                        entityId = categoryId,
+                        action = "deleted",
+                        summary = "Eliminó categoría sin uso \"${existing.name}\"",
+                        createdAtMillis = System.currentTimeMillis()
+                    )
+                )
+                true
+            }
+        }
+    }
+
+    // Métodos de pago
+    override suspend fun createPaymentMethod(
+        workspaceId: String,
+        name: String,
+        iconKey: String,
+        actorId: String,
+        actorName: String
+    ): PaymentMethod {
+        val trimmedName = name.trim()
+        require(trimmedName.isNotEmpty()) { "El nombre del método de pago es obligatorio." }
+        val now = System.currentTimeMillis()
+        val entity = PaymentMethodEntity(
+            id = UUID.randomUUID().toString(),
+            workspaceId = workspaceId,
+            name = trimmedName,
+            iconKey = iconKey,
+            isActive = true
+        )
+        database.withTransaction {
+            dao.insertPaymentMethod(entity)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "payment_method",
+                    entityId = entity.id,
+                    action = "created",
+                    summary = "Creó método de pago \"$trimmedName\"",
+                    createdAtMillis = now
+                )
+            )
+        }
+        return entity.toDomain()
+    }
+
+    override suspend fun updatePaymentMethod(
+        paymentMethodId: String,
+        name: String,
+        iconKey: String,
+        actorId: String,
+        actorName: String
+    ) {
+        val existing = dao.getPaymentMethodById(paymentMethodId) ?: return
+        val trimmedName = name.trim()
+        require(trimmedName.isNotEmpty()) { "El nombre del método de pago es obligatorio." }
+        database.withTransaction {
+            dao.updatePaymentMethod(paymentMethodId, trimmedName, iconKey)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = existing.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "payment_method",
+                    entityId = paymentMethodId,
+                    action = "updated",
+                    summary = "Actualizó método de pago \"$trimmedName\"",
+                    createdAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    override suspend fun setPaymentMethodActive(
+        paymentMethodId: String,
+        isActive: Boolean,
+        actorId: String,
+        actorName: String
+    ) {
+        val existing = dao.getPaymentMethodById(paymentMethodId) ?: return
+        database.withTransaction {
+            dao.setPaymentMethodActive(paymentMethodId, isActive)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = existing.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "payment_method",
+                    entityId = paymentMethodId,
+                    action = if (isActive) "activated" else "deactivated",
+                    summary = "${if (isActive) "Activó" else "Desactivó"} método \"${existing.name}\"",
+                    createdAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    override suspend fun deletePaymentMethodIfUnused(
+        paymentMethodId: String,
+        actorId: String,
+        actorName: String
+    ): Boolean {
+        val existing = dao.getPaymentMethodById(paymentMethodId) ?: return false
+        return database.withTransaction {
+            val txCount = dao.countTransactionsForPaymentMethod(paymentMethodId)
+            val payCount = dao.countPaymentsForPaymentMethod(paymentMethodId)
+            if (txCount > 0 || payCount > 0) {
+                false
+            } else {
+                dao.deletePaymentMethod(paymentMethodId)
+                dao.insertActivityLog(
+                    ActivityLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        workspaceId = existing.workspaceId,
+                        actorId = actorId,
+                        actorName = actorName,
+                        entityType = "payment_method",
+                        entityId = paymentMethodId,
+                        action = "deleted",
+                        summary = "Eliminó método de pago sin uso \"${existing.name}\"",
+                        createdAtMillis = System.currentTimeMillis()
+                    )
+                )
+                true
+            }
+        }
+    }
+
+    // Movimientos
     override suspend fun createTransaction(
         workspaceId: String,
         type: TransactionType,
@@ -288,6 +541,92 @@ class LocalFinanceRepository(
             )
         }
         return entity.toDomain()
+    }
+
+    override suspend fun updateTransaction(
+        transactionId: String,
+        type: TransactionType,
+        description: String,
+        amountCents: Long,
+        occurredOnEpochDay: Long,
+        categoryId: String,
+        paymentMethodId: String,
+        notes: String,
+        actorId: String,
+        actorName: String,
+        actorRole: WorkspaceRole
+    ) {
+        FinanceRules.requirePositiveAmountCents(amountCents)
+        val existingEntity = dao.getTransactionById(transactionId) ?: return
+        val existing = existingEntity.toDomain()
+        require(FinanceRules.canEditTransaction(existing, actorId, actorRole)) {
+            "No tienes permisos para editar este movimiento."
+        }
+        val now = System.currentTimeMillis()
+        val nextStatus = if (actorRole == WorkspaceRole.EDITOR) {
+            ApprovalStatus.PENDING_APPROVAL
+        } else {
+            existing.approvalStatus
+        }
+        val nextRejection = if (nextStatus == ApprovalStatus.PENDING_APPROVAL) null else existing.rejectionReason
+
+        database.withTransaction {
+            dao.updateTransaction(
+                transactionId = transactionId,
+                type = type.name,
+                description = description.trim(),
+                amountCents = amountCents,
+                occurredOnEpochDay = occurredOnEpochDay,
+                categoryId = categoryId,
+                paymentMethodId = paymentMethodId,
+                notes = notes.trim(),
+                approvalStatus = nextStatus.name,
+                rejectionReason = nextRejection,
+                updatedAtMillis = now
+            )
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = existing.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "transaction",
+                    entityId = transactionId,
+                    action = "updated",
+                    summary = "Editó movimiento: ${description.trim()}",
+                    createdAtMillis = now
+                )
+            )
+        }
+    }
+
+    override suspend fun deleteTransaction(
+        transactionId: String,
+        actorId: String,
+        actorName: String,
+        actorRole: WorkspaceRole
+    ) {
+        val existingEntity = dao.getTransactionById(transactionId) ?: return
+        val existing = existingEntity.toDomain()
+        require(FinanceRules.canDeleteTransaction(existing, actorId, actorRole)) {
+            "No tienes permisos para eliminar este movimiento."
+        }
+        database.withTransaction {
+            dao.deleteTransaction(transactionId)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = existing.workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "transaction",
+                    entityId = transactionId,
+                    action = "deleted",
+                    summary = "Eliminó movimiento: ${existing.description}",
+                    createdAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
     override suspend fun reviewTransaction(

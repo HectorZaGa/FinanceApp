@@ -1,0 +1,991 @@
+package com.hectorzaga.financeapp.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.hectorzaga.financeapp.domain.model.ApprovalStatus
+import com.hectorzaga.financeapp.domain.model.Category
+import com.hectorzaga.financeapp.domain.model.CurrencyCode
+import com.hectorzaga.financeapp.domain.model.PaymentMethod
+import com.hectorzaga.financeapp.domain.model.Transaction
+import com.hectorzaga.financeapp.domain.model.TransactionType
+import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.domain.rules.FinanceRules
+import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
+import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.StatusPill
+import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private enum class MovementFilterTab(val label: String) {
+    ALL("Todos"),
+    INCOME("Ingresos"),
+    EXPENSE("Gastos"),
+    PENDING("Pendientes")
+}
+
+private enum class MovementSortOrder(val label: String) {
+    DATE_DESC("Fecha ↓"),
+    DATE_ASC("Fecha ↑"),
+    AMOUNT_DESC("Importe ↓"),
+    AMOUNT_ASC("Importe ↑")
+}
+
+private val movementDateFmt = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale("es", "PE"))
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MovementsScreen(
+    uiState: FinanceAppUiState,
+    onCreateTransaction: (
+        type: TransactionType,
+        description: String,
+        amountCents: Long,
+        occurredOnEpochDay: Long,
+        categoryId: String,
+        paymentMethodId: String,
+        notes: String
+    ) -> Unit,
+    onUpdateTransaction: (
+        transactionId: String,
+        type: TransactionType,
+        description: String,
+        amountCents: Long,
+        occurredOnEpochDay: Long,
+        categoryId: String,
+        paymentMethodId: String,
+        notes: String
+    ) -> Unit,
+    onDeleteTransaction: (String) -> Unit,
+    onReviewTransaction: (transactionId: String, approve: Boolean, reason: String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeWorkspace = uiState.activeWorkspace ?: return
+    val activeMember = uiState.activeMember ?: return
+    val currency = activeWorkspace.currency
+
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(MovementFilterTab.ALL) }
+    var selectedCategoryFilterId by remember { mutableStateOf<String?>(null) }
+    var selectedAuthorFilterId by remember { mutableStateOf<String?>(null) }
+    var sortOrder by remember { mutableStateOf(MovementSortOrder.DATE_DESC) }
+
+    var showCreateSheet by remember { mutableStateOf(false) }
+    var editingTransaction by remember { mutableStateOf<Transaction?>(null) }
+    var detailTransaction by remember { mutableStateOf<Transaction?>(null) }
+    var rejectingTransaction by remember { mutableStateOf<Transaction?>(null) }
+    var deletingTransaction by remember { mutableStateOf<Transaction?>(null) }
+
+    val categoriesById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
+    val methodsById = remember(uiState.paymentMethods) { uiState.paymentMethods.associateBy { it.id } }
+
+    val filteredTransactions = remember(
+        uiState.transactions,
+        searchQuery,
+        selectedFilter,
+        selectedCategoryFilterId,
+        selectedAuthorFilterId,
+        sortOrder
+    ) {
+        val query = searchQuery.trim().lowercase(Locale.getDefault())
+        uiState.transactions.filter { tx ->
+            val matchesTab = when (selectedFilter) {
+                MovementFilterTab.ALL -> true
+                MovementFilterTab.INCOME -> tx.type == TransactionType.INCOME
+                MovementFilterTab.EXPENSE -> tx.type == TransactionType.EXPENSE
+                MovementFilterTab.PENDING -> tx.approvalStatus != ApprovalStatus.APPROVED
+            }
+            val matchesSearch = query.isEmpty() ||
+                tx.description.lowercase(Locale.getDefault()).contains(query) ||
+                tx.notes.lowercase(Locale.getDefault()).contains(query)
+            val matchesCategory = selectedCategoryFilterId == null || tx.categoryId == selectedCategoryFilterId
+            val matchesAuthor = selectedAuthorFilterId == null || tx.createdBy == selectedAuthorFilterId
+            matchesTab && matchesSearch && matchesCategory && matchesAuthor
+        }.let { list ->
+            when (sortOrder) {
+                MovementSortOrder.DATE_DESC -> list.sortedWith(
+                    compareByDescending<Transaction> { it.occurredOnEpochDay }
+                        .thenByDescending { it.createdAtMillis }
+                )
+                MovementSortOrder.DATE_ASC -> list.sortedWith(
+                    compareBy<Transaction> { it.occurredOnEpochDay }
+                        .thenBy { it.createdAtMillis }
+                )
+                MovementSortOrder.AMOUNT_DESC -> list.sortedByDescending { it.amountCents }
+                MovementSortOrder.AMOUNT_ASC -> list.sortedBy { it.amountCents }
+            }
+        }
+    }
+
+    val approvedIncomeCents = remember(filteredTransactions) {
+        filteredTransactions
+            .filter { it.type == TransactionType.INCOME && it.approvalStatus == ApprovalStatus.APPROVED }
+            .sumOf { it.amountCents }
+    }
+    val approvedExpenseCents = remember(filteredTransactions) {
+        filteredTransactions
+            .filter { it.type == TransactionType.EXPENSE && it.approvalStatus == ApprovalStatus.APPROVED }
+            .sumOf { it.amountCents }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Banner de bandeja de aprobaciones si hay pendientes
+            if (uiState.pendingApprovalsCount > 0) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(FinanceTheme.colors.pendingSoft)
+                            .clickable { selectedFilter = MovementFilterTab.PENDING }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.HourglassTop,
+                            contentDescription = null,
+                            tint = FinanceTheme.colors.pending,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${uiState.pendingApprovalsCount} pendiente(s) de aprobación",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FinanceTheme.colors.pending
+                            )
+                            Text(
+                                text = if (activeMember.role.canApproveRecords) {
+                                    "Toca aquí para revisar y aprobar o rechazar."
+                                } else {
+                                    "En espera de revisión por un Admin."
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Buscador
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Buscar por descripción o nota...") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = FinanceTheme.colors.textMuted
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Limpiar búsqueda",
+                                    tint = FinanceTheme.colors.textMuted
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = FinanceTheme.inputShape,
+                    colors = FinanceTheme.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Chips de tipo / estado
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MovementFilterTab.entries.forEach { tab ->
+                        val label = if (tab == MovementFilterTab.PENDING && uiState.pendingApprovalsCount > 0) {
+                            "${tab.label} (${uiState.pendingApprovalsCount})"
+                        } else {
+                            tab.label
+                        }
+                        FilterChip(
+                            selected = selectedFilter == tab,
+                            onClick = { selectedFilter = tab },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
+            // Filtros secundarios: Categoría, Usuario, Orden
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CategoryFilterChip(
+                        categories = uiState.categories,
+                        selectedCategoryId = selectedCategoryFilterId,
+                        onSelect = { selectedCategoryFilterId = it }
+                    )
+                    AuthorFilterChip(
+                        members = uiState.members,
+                        selectedAuthorId = selectedAuthorFilterId,
+                        onSelect = { selectedAuthorFilterId = it }
+                    )
+                    SortOrderChip(
+                        current = sortOrder,
+                        onSelect = { sortOrder = it }
+                    )
+                }
+            }
+
+            // Mini resumen de totales aprobados del filtro
+            item {
+                FinanceCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = "Ingresos aprobados",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                            Text(
+                                text = currency.formatCents(approvedIncomeCents),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FinanceTheme.colors.positive
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "Gastos aprobados",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                            Text(
+                                text = currency.formatCents(approvedExpenseCents),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FinanceTheme.colors.negative
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (filteredTransactions.isEmpty()) {
+                item {
+                    FinanceCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Sin movimientos",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                            Text(
+                                text = if (activeMember.role.canCreateRecords) {
+                                    "Usa el botón + para registrar tu primer ingreso o gasto."
+                                } else {
+                                    "Aún no hay registros que coincidan con los filtros."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(filteredTransactions, key = { it.id }) { tx ->
+                    val category = categoriesById[tx.categoryId]
+                    val method = methodsById[tx.paymentMethodId]
+                    val canReview = FinanceRules.canReviewTransaction(tx, activeMember.role)
+
+                    TransactionRowCard(
+                        transaction = tx,
+                        currency = currency,
+                        category = category,
+                        paymentMethod = method,
+                        canReview = canReview,
+                        onClick = { detailTransaction = tx },
+                        onApprove = { onReviewTransaction(tx.id, true, null) },
+                        onReject = { rejectingTransaction = tx }
+                    )
+                }
+            }
+        }
+
+        if (activeMember.role.canCreateRecords) {
+            FloatingActionButton(
+                onClick = { showCreateSheet = true },
+                containerColor = FinanceTheme.colors.accent,
+                contentColor = FinanceTheme.colors.onAccent,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Nuevo movimiento"
+                )
+            }
+        }
+    }
+
+    if (showCreateSheet) {
+        TransactionFormSheet(
+            currency = currency,
+            categories = uiState.categories,
+            paymentMethods = uiState.paymentMethods,
+            actorRole = activeMember.role,
+            onDismiss = { showCreateSheet = false },
+            onSubmit = { type, desc, cents, epochDay, catId, pmId, notes ->
+                onCreateTransaction(type, desc, cents, epochDay, catId, pmId, notes)
+                showCreateSheet = false
+            }
+        )
+    }
+
+    editingTransaction?.let { txToEdit ->
+        TransactionFormSheet(
+            currency = currency,
+            categories = uiState.categories,
+            paymentMethods = uiState.paymentMethods,
+            actorRole = activeMember.role,
+            editingTransaction = txToEdit,
+            onDismiss = { editingTransaction = null },
+            onSubmit = { type, desc, cents, epochDay, catId, pmId, notes ->
+                onUpdateTransaction(txToEdit.id, type, desc, cents, epochDay, catId, pmId, notes)
+                editingTransaction = null
+            }
+        )
+    }
+
+    detailTransaction?.let { tx ->
+        val category = categoriesById[tx.categoryId]
+        val method = methodsById[tx.paymentMethodId]
+        val canEdit = FinanceRules.canEditTransaction(tx, activeMember.userId, activeMember.role)
+        val canDelete = FinanceRules.canDeleteTransaction(tx, activeMember.userId, activeMember.role)
+        val canReview = FinanceRules.canReviewTransaction(tx, activeMember.role)
+
+        TransactionDetailSheet(
+            transaction = tx,
+            currency = currency,
+            category = category,
+            paymentMethod = method,
+            canEdit = canEdit,
+            canDelete = canDelete,
+            canReview = canReview,
+            onDismiss = { detailTransaction = null },
+            onEdit = {
+                detailTransaction = null
+                editingTransaction = tx
+            },
+            onDelete = {
+                detailTransaction = null
+                deletingTransaction = tx
+            },
+            onApprove = {
+                detailTransaction = null
+                onReviewTransaction(tx.id, true, null)
+            },
+            onReject = {
+                detailTransaction = null
+                rejectingTransaction = tx
+            }
+        )
+    }
+
+    rejectingTransaction?.let { tx ->
+        var reason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { rejectingTransaction = null },
+            containerColor = FinanceTheme.colors.surfaceCard,
+            title = {
+                Text(
+                    text = "Rechazar movimiento",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "\"${tx.description}\" (${currency.formatCents(tx.amountCents)})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it },
+                        label = { Text("Motivo (opcional)") },
+                        shape = FinanceTheme.inputShape,
+                        colors = FinanceTheme.outlinedTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onReviewTransaction(tx.id, false, reason)
+                        rejectingTransaction = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FinanceTheme.colors.negative,
+                        contentColor = androidx.compose.ui.graphics.Color.White
+                    ),
+                    shape = FinanceTheme.inputShape
+                ) {
+                    Text("Rechazar")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { rejectingTransaction = null },
+                    shape = FinanceTheme.inputShape
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    deletingTransaction?.let { tx ->
+        AlertDialog(
+            onDismissRequest = { deletingTransaction = null },
+            containerColor = FinanceTheme.colors.surfaceCard,
+            title = {
+                Text(
+                    text = "Eliminar movimiento",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Seguro que deseas eliminar \"${tx.description}\" por ${currency.formatCents(tx.amountCents)}? Esta acción no se puede deshacer.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteTransaction(tx.id)
+                        deletingTransaction = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FinanceTheme.colors.negative,
+                        contentColor = androidx.compose.ui.graphics.Color.White
+                    ),
+                    shape = FinanceTheme.inputShape
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { deletingTransaction = null },
+                    shape = FinanceTheme.inputShape
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TransactionRowCard(
+    transaction: Transaction,
+    currency: CurrencyCode,
+    category: Category?,
+    paymentMethod: PaymentMethod?,
+    canReview: Boolean,
+    onClick: () -> Unit,
+    onApprove: () -> Unit,
+    onReject: () -> Unit
+) {
+    val catColor = category?.let { CategoryIconHelper.parseColor(it.colorHex) }
+        ?: FinanceTheme.colors.accent
+    val signedAmount = if (transaction.type == TransactionType.INCOME) {
+        transaction.amountCents
+    } else {
+        -transaction.amountCents
+    }
+    val amountColor = if (transaction.type == TransactionType.INCOME) {
+        FinanceTheme.colors.positive
+    } else {
+        FinanceTheme.colors.negative
+    }
+    val dateLabel = remember(transaction.occurredOnEpochDay) {
+        LocalDate.ofEpochDay(transaction.occurredOnEpochDay).format(movementDateFmt)
+    }
+
+    FinanceCard(onClick = onClick) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(catColor.copy(alpha = 0.20f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = CategoryIconHelper.iconFor(category?.iconKey ?: "category"),
+                    contentDescription = null,
+                    tint = catColor,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = transaction.description,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FinanceTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${category?.name ?: "Categoría"} · ${paymentMethod?.name ?: "Método"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FinanceTheme.colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$dateLabel · ${transaction.createdByName}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = currency.formatCents(signedAmount, showSign = true),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = amountColor
+                )
+                if (transaction.approvalStatus != ApprovalStatus.APPROVED) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    ApprovalStatusPill(status = transaction.approvalStatus)
+                }
+            }
+        }
+
+        if (transaction.approvalStatus == ApprovalStatus.REJECTED && !transaction.rejectionReason.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Motivo: ${transaction.rejectionReason}",
+                style = MaterialTheme.typography.labelMedium,
+                color = FinanceTheme.colors.negative
+            )
+        }
+
+        if (canReview) {
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onReject,
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = FinanceTheme.colors.negative,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Rechazar", color = FinanceTheme.colors.negative)
+                }
+                Button(
+                    onClick = onApprove,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FinanceTheme.colors.positive,
+                        contentColor = androidx.compose.ui.graphics.Color.Black
+                    ),
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Aprobar")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TransactionDetailSheet(
+    transaction: Transaction,
+    currency: CurrencyCode,
+    category: Category?,
+    paymentMethod: PaymentMethod?,
+    canEdit: Boolean,
+    canDelete: Boolean,
+    canReview: Boolean,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onApprove: () -> Unit,
+    onReject: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = FinanceTheme.colors.surfaceCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = transaction.description,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                ApprovalStatusPill(status = transaction.approvalStatus)
+            }
+
+            val signed = if (transaction.type == TransactionType.INCOME) transaction.amountCents else -transaction.amountCents
+            Text(
+                text = currency.formatCents(signed, showSign = true),
+                style = MaterialTheme.typography.headlineMedium,
+                color = if (transaction.type == TransactionType.INCOME) FinanceTheme.colors.positive else FinanceTheme.colors.negative
+            )
+
+            HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+
+            DetailField("Tipo", if (transaction.type == TransactionType.INCOME) "Ingreso" else "Gasto")
+            DetailField("Fecha", LocalDate.ofEpochDay(transaction.occurredOnEpochDay).format(movementDateFmt))
+            DetailField("Categoría", category?.name ?: "—")
+            DetailField("Método de pago", paymentMethod?.name ?: "—")
+            DetailField("Registrado por", transaction.createdByName)
+            if (transaction.notes.isNotBlank()) {
+                DetailField("Observaciones", transaction.notes)
+            }
+            val rejectionReason = transaction.rejectionReason
+            if (!rejectionReason.isNullOrBlank()) {
+                DetailField("Motivo de rechazo", rejectionReason)
+            }
+
+            if (canReview) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onReject,
+                        shape = FinanceTheme.inputShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Rechazar", color = FinanceTheme.colors.negative)
+                    }
+                    Button(
+                        onClick = onApprove,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = FinanceTheme.colors.positive,
+                            contentColor = androidx.compose.ui.graphics.Color.Black
+                        ),
+                        shape = FinanceTheme.inputShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Aprobar")
+                    }
+                }
+            }
+
+            if (canEdit || canDelete) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (canEdit) {
+                        OutlinedButton(
+                            onClick = onEdit,
+                            shape = FinanceTheme.inputShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Editar")
+                        }
+                    }
+                    if (canDelete) {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            shape = FinanceTheme.inputShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = FinanceTheme.colors.negative,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Eliminar", color = FinanceTheme.colors.negative)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun DetailField(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = FinanceTheme.colors.textMuted
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = FinanceTheme.colors.textPrimary
+        )
+    }
+}
+
+@Composable
+private fun ApprovalStatusPill(status: ApprovalStatus) {
+    when (status) {
+        ApprovalStatus.APPROVED -> StatusPill(
+            text = "Aprobado",
+            textColor = FinanceTheme.colors.positive,
+            backgroundColor = FinanceTheme.colors.positiveSoft
+        )
+        ApprovalStatus.PENDING_APPROVAL -> StatusPill(
+            text = "Pendiente",
+            textColor = FinanceTheme.colors.pending,
+            backgroundColor = FinanceTheme.colors.pendingSoft
+        )
+        ApprovalStatus.REJECTED -> StatusPill(
+            text = "Rechazado",
+            textColor = FinanceTheme.colors.negative,
+            backgroundColor = FinanceTheme.colors.negativeSoft
+        )
+    }
+}
+
+@Composable
+private fun CategoryFilterChip(
+    categories: List<Category>,
+    selectedCategoryId: String?,
+    onSelect: (String?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedName = categories.firstOrNull { it.id == selectedCategoryId }?.name
+
+    Box {
+        FilterChip(
+            selected = selectedCategoryId != null,
+            onClick = { expanded = true },
+            leadingIcon = {
+                Icon(Icons.Rounded.FilterList, contentDescription = null, modifier = Modifier.size(16.dp))
+            },
+            label = { Text(selectedName ?: "Categoría") }
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Todas las categorías") },
+                onClick = {
+                    expanded = false
+                    onSelect(null)
+                }
+            )
+            categories.forEach { cat ->
+                DropdownMenuItem(
+                    text = { Text(cat.name) },
+                    onClick = {
+                        expanded = false
+                        onSelect(cat.id)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthorFilterChip(
+    members: List<com.hectorzaga.financeapp.domain.model.WorkspaceMember>,
+    selectedAuthorId: String?,
+    onSelect: (String?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedName = members.firstOrNull { it.userId == selectedAuthorId }?.displayName
+
+    Box {
+        FilterChip(
+            selected = selectedAuthorId != null,
+            onClick = { expanded = true },
+            leadingIcon = {
+                Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+            },
+            label = { Text(selectedName ?: "Usuario") }
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Todos los usuarios") },
+                onClick = {
+                    expanded = false
+                    onSelect(null)
+                }
+            )
+            members.forEach { m ->
+                DropdownMenuItem(
+                    text = { Text(m.displayName) },
+                    onClick = {
+                        expanded = false
+                        onSelect(m.userId)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SortOrderChip(
+    current: MovementSortOrder,
+    onSelect: (MovementSortOrder) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = current != MovementSortOrder.DATE_DESC,
+            onClick = { expanded = true },
+            leadingIcon = {
+                Icon(Icons.Rounded.SwapVert, contentDescription = null, modifier = Modifier.size(16.dp))
+            },
+            label = { Text(current.label) }
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            MovementSortOrder.entries.forEach { order ->
+                DropdownMenuItem(
+                    text = { Text(order.label) },
+                    onClick = {
+                        expanded = false
+                        onSelect(order)
+                    }
+                )
+            }
+        }
+    }
+}

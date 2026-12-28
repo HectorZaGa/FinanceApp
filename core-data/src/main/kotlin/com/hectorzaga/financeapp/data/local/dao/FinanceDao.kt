@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface FinanceDao {
 
+    // Workspaces
     @Query("SELECT * FROM workspaces ORDER BY createdAtMillis ASC")
     fun observeWorkspaces(): Flow<List<WorkspaceEntity>>
 
@@ -30,6 +31,7 @@ interface FinanceDao {
     @Query("UPDATE workspaces SET isShared = :isShared, updatedAtMillis = :updatedAt WHERE id = :workspaceId")
     suspend fun updateWorkspaceSharedFlag(workspaceId: String, isShared: Boolean, updatedAt: Long)
 
+    // Members
     @Query("SELECT * FROM workspace_members WHERE workspaceId = :workspaceId ORDER BY joinedAtMillis ASC")
     fun observeMembers(workspaceId: String): Flow<List<WorkspaceMemberEntity>>
 
@@ -45,18 +47,75 @@ interface FinanceDao {
     @Query("DELETE FROM workspace_members WHERE workspaceId = :workspaceId AND userId = :userId")
     suspend fun deleteMember(workspaceId: String, userId: String)
 
-    @Query("SELECT * FROM categories WHERE workspaceId = :workspaceId ORDER BY type ASC, name ASC")
+    // Categories
+    @Query("SELECT * FROM categories WHERE workspaceId = :workspaceId ORDER BY type ASC, isActive DESC, name ASC")
     fun observeCategories(workspaceId: String): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM categories WHERE id = :categoryId LIMIT 1")
+    suspend fun getCategoryById(categoryId: String): CategoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCategory(category: CategoryEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategories(categories: List<CategoryEntity>)
 
-    @Query("SELECT * FROM payment_methods WHERE workspaceId = :workspaceId ORDER BY name ASC")
+    @Query(
+        """
+        UPDATE categories
+        SET name = :name, description = :description, iconKey = :iconKey, colorHex = :colorHex
+        WHERE id = :categoryId
+        """
+    )
+    suspend fun updateCategory(
+        categoryId: String,
+        name: String,
+        description: String,
+        iconKey: String,
+        colorHex: String
+    )
+
+    @Query("UPDATE categories SET isActive = :isActive WHERE id = :categoryId")
+    suspend fun setCategoryActive(categoryId: String, isActive: Boolean)
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
+    suspend fun countTransactionsForCategory(categoryId: String): Int
+
+    @Query("SELECT COUNT(*) FROM recurring_templates WHERE categoryId = :categoryId")
+    suspend fun countTemplatesForCategory(categoryId: String): Int
+
+    @Query("DELETE FROM categories WHERE id = :categoryId")
+    suspend fun deleteCategory(categoryId: String)
+
+    // Payment methods
+    @Query("SELECT * FROM payment_methods WHERE workspaceId = :workspaceId ORDER BY isActive DESC, name ASC")
     fun observePaymentMethods(workspaceId: String): Flow<List<PaymentMethodEntity>>
+
+    @Query("SELECT * FROM payment_methods WHERE id = :paymentMethodId LIMIT 1")
+    suspend fun getPaymentMethodById(paymentMethodId: String): PaymentMethodEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPaymentMethod(method: PaymentMethodEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPaymentMethods(methods: List<PaymentMethodEntity>)
 
+    @Query("UPDATE payment_methods SET name = :name, iconKey = :iconKey WHERE id = :paymentMethodId")
+    suspend fun updatePaymentMethod(paymentMethodId: String, name: String, iconKey: String)
+
+    @Query("UPDATE payment_methods SET isActive = :isActive WHERE id = :paymentMethodId")
+    suspend fun setPaymentMethodActive(paymentMethodId: String, isActive: Boolean)
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE paymentMethodId = :paymentMethodId")
+    suspend fun countTransactionsForPaymentMethod(paymentMethodId: String): Int
+
+    @Query("SELECT COUNT(*) FROM occurrence_payments WHERE paymentMethodId = :paymentMethodId")
+    suspend fun countPaymentsForPaymentMethod(paymentMethodId: String): Int
+
+    @Query("DELETE FROM payment_methods WHERE id = :paymentMethodId")
+    suspend fun deletePaymentMethod(paymentMethodId: String)
+
+    // Transactions
     @Query("SELECT * FROM transactions WHERE workspaceId = :workspaceId ORDER BY occurredOnEpochDay DESC, createdAtMillis DESC")
     fun observeTransactions(workspaceId: String): Flow<List<TransactionEntity>>
 
@@ -65,6 +124,39 @@ interface FinanceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(transaction: TransactionEntity)
+
+    @Query(
+        """
+        UPDATE transactions
+        SET type = :type,
+            description = :description,
+            amountCents = :amountCents,
+            occurredOnEpochDay = :occurredOnEpochDay,
+            categoryId = :categoryId,
+            paymentMethodId = :paymentMethodId,
+            notes = :notes,
+            approvalStatus = :approvalStatus,
+            rejectionReason = :rejectionReason,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :transactionId
+        """
+    )
+    suspend fun updateTransaction(
+        transactionId: String,
+        type: String,
+        description: String,
+        amountCents: Long,
+        occurredOnEpochDay: Long,
+        categoryId: String,
+        paymentMethodId: String,
+        notes: String,
+        approvalStatus: String,
+        rejectionReason: String?,
+        updatedAtMillis: Long
+    )
+
+    @Query("DELETE FROM transactions WHERE id = :transactionId")
+    suspend fun deleteTransaction(transactionId: String)
 
     @Query(
         """
@@ -85,6 +177,7 @@ interface FinanceDao {
         rejectionReason: String?
     )
 
+    // Activity logs
     @Query("SELECT * FROM activity_logs WHERE workspaceId = :workspaceId ORDER BY createdAtMillis DESC LIMIT :limit")
     fun observeActivityLogs(workspaceId: String, limit: Int): Flow<List<ActivityLogEntity>>
 

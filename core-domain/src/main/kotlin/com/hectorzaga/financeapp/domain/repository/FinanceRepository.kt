@@ -55,6 +55,72 @@ interface FinanceRepository {
         actorName: String
     )
 
+    // Categorías
+    suspend fun createCategory(
+        workspaceId: String,
+        name: String,
+        description: String,
+        iconKey: String,
+        colorHex: String,
+        type: TransactionType,
+        actorId: String,
+        actorName: String
+    ): Category
+
+    suspend fun updateCategory(
+        categoryId: String,
+        name: String,
+        description: String,
+        iconKey: String,
+        colorHex: String,
+        actorId: String,
+        actorName: String
+    )
+
+    suspend fun setCategoryActive(
+        categoryId: String,
+        isActive: Boolean,
+        actorId: String,
+        actorName: String
+    )
+
+    suspend fun deleteCategoryIfUnused(
+        categoryId: String,
+        actorId: String,
+        actorName: String
+    ): Boolean
+
+    // Métodos de pago
+    suspend fun createPaymentMethod(
+        workspaceId: String,
+        name: String,
+        iconKey: String,
+        actorId: String,
+        actorName: String
+    ): PaymentMethod
+
+    suspend fun updatePaymentMethod(
+        paymentMethodId: String,
+        name: String,
+        iconKey: String,
+        actorId: String,
+        actorName: String
+    )
+
+    suspend fun setPaymentMethodActive(
+        paymentMethodId: String,
+        isActive: Boolean,
+        actorId: String,
+        actorName: String
+    )
+
+    suspend fun deletePaymentMethodIfUnused(
+        paymentMethodId: String,
+        actorId: String,
+        actorName: String
+    ): Boolean
+
+    // Movimientos y aprobaciones
     suspend fun createTransaction(
         workspaceId: String,
         type: TransactionType,
@@ -68,6 +134,27 @@ interface FinanceRepository {
         actorName: String,
         actorRole: WorkspaceRole
     ): Transaction
+
+    suspend fun updateTransaction(
+        transactionId: String,
+        type: TransactionType,
+        description: String,
+        amountCents: Long,
+        occurredOnEpochDay: Long,
+        categoryId: String,
+        paymentMethodId: String,
+        notes: String,
+        actorId: String,
+        actorName: String,
+        actorRole: WorkspaceRole
+    )
+
+    suspend fun deleteTransaction(
+        transactionId: String,
+        actorId: String,
+        actorName: String,
+        actorRole: WorkspaceRole
+    )
 
     suspend fun reviewTransaction(
         transactionId: String,
