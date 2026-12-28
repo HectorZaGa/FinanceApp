@@ -604,7 +604,10 @@ private fun shareCsvFile(
             putExtra(Intent.EXTRA_SUBJECT, "Reporte financiero $workspaceName ($rangeLabel)")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Exportar reporte CSV"))
+        val chooser = Intent.createChooser(intent, "Exportar reporte CSV").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     }.onFailure {
         onError("No se pudo exportar el CSV: ${it.message}")
     }

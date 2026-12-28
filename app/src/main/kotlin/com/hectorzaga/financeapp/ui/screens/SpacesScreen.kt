@@ -490,7 +490,10 @@ fun SpacesScreen(
                         "Únete a mi espacio financiero \"${activeWorkspace.name}\" en FinanceApp:\n$text\nCódigo: ${invite.code}"
                     )
                 }
-                context.startActivity(Intent.createChooser(intent, "Compartir invitación"))
+                val chooser = Intent.createChooser(intent, "Compartir invitación").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
             }
         )
     }

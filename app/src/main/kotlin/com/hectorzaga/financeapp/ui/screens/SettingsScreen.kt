@@ -405,7 +405,10 @@ private fun ProfileAndBackupView(
                                             putExtra(Intent.EXTRA_SUBJECT, "Respaldo FinanceApp - $wsName")
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
-                                        context.startActivity(Intent.createChooser(intent, "Guardar respaldo JSON"))
+                                        val chooser = Intent.createChooser(intent, "Guardar respaldo JSON").apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(chooser)
                                     }.onFailure { err ->
                                         onEmitMessage("Error al exportar respaldo: ${err.message}")
                                     }
