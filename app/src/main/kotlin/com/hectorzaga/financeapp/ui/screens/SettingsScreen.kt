@@ -271,7 +271,7 @@ private fun MainSettingsMenu(
         ) {
             val shortId = uiState.localProfile.userId.take(8).ifBlank { "local" }
             Text(
-                text = "FinanceApp · v${BuildConfig.VERSION_NAME} · ID $shortId",
+                text = "FinanceApp · v${BuildConfig.BASE_VERSION_NAME} · ${BuildConfig.BUILD_ID} · ID $shortId",
                 style = MonoSmall,
                 color = FinanceTheme.colors.textMuted,
                 textAlign = TextAlign.Center

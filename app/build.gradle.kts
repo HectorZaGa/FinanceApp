@@ -4,8 +4,10 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-val appVersionName = "0.1.0"
-val appVersionCode = 1
+val financeVersionCode = rootProject.extra["financeVersionCode"] as Int
+val financeVersionName = rootProject.extra["financeVersionName"] as String
+val financePreReleaseSuffix = rootProject.extra["financePreReleaseSuffix"] as String
+val financeBuildId = rootProject.extra["financeBuildId"] as String
 
 android {
     namespace = "com.hectorzaga.financeapp"
@@ -15,8 +17,11 @@ android {
         applicationId = "com.hectorzaga.financeapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = appVersionCode
-        versionName = appVersionName
+        versionCode = financeVersionCode
+        versionName = financeVersionName
+
+        buildConfigField("String", "BUILD_ID", "\"$financeBuildId\"")
+        buildConfigField("String", "BASE_VERSION_NAME", "\"$financeVersionName\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -33,10 +38,31 @@ android {
         }
     }
 
+    val hasReleaseSigning = rootProject.extra["financeHasReleaseSigning"] as Boolean
+    val isCiProduction = System.getenv("CI") == "true" && financePreReleaseSuffix.isEmpty()
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = rootProject.file(rootProject.extra["financeKeystoreFile"] as String)
+                storePassword = rootProject.extra["financeKeystorePassword"] as String
+                keyAlias = rootProject.extra["financeKeyAlias"] as String
+                keyPassword = rootProject.extra["financeKeyPassword"] as String
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Firma temporal con debug.keystore para permitir instalar builds locales de prueba
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (!isCiProduction) {
+                // Local/dev release builds sin keystore oficial usan debug.keystore para poder instalarlos
+                signingConfig = signingConfigs.getByName("debug")
+            }
+            if (financePreReleaseSuffix.isNotEmpty()) versionNameSuffix = "-$financePreReleaseSuffix"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -46,7 +72,11 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-dev"
+            versionNameSuffix = if (financePreReleaseSuffix.isNotEmpty()) {
+                "-$financePreReleaseSuffix+$financeBuildId"
+            } else {
+                "+$financeBuildId"
+            }
         }
     }
 
@@ -65,18 +95,15 @@ android {
 
 // Configuración de versión única y nombre de APK (FinanceApp-<version>[-<abi>]) para cada split ABI
 val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86_64" to 3)
+@Suppress("UNCHECKED_CAST")
+val formatFinanceApkFileName = rootProject.extra["formatFinanceApkFileName"] as (String, String, String?, String) -> String
 android.applicationVariants.all {
     val variantBuildType = buildType.name
-    val suffix = if (variantBuildType == "release") "" else "-$variantBuildType"
     outputs.map { it as com.android.build.gradle.internal.api.ApkVariantOutputImpl }.forEach { output ->
         val abi = output.getFilter(com.android.build.OutputFile.ABI)
         val abiMultiplier = abiCodes[abi] ?: 0
         output.versionCodeOverride = (android.defaultConfig.versionCode ?: 1) * 10 + abiMultiplier
-        output.outputFileName = if (abi.isNullOrBlank()) {
-            "FinanceApp-$appVersionName$suffix.apk"
-        } else {
-            "FinanceApp-$appVersionName-$abi$suffix.apk"
-        }
+        output.outputFileName = formatFinanceApkFileName("FinanceApp", financeVersionName, abi, variantBuildType)
     }
 }
 
