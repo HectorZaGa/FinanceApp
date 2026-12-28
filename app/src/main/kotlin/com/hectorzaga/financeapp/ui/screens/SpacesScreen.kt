@@ -1,0 +1,465 @@
+package com.hectorzaga.financeapp.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.hectorzaga.financeapp.domain.model.WorkspaceMember
+import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.SectionLabel
+import com.hectorzaga.financeapp.ui.components.StatusPill
+import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+
+@Composable
+fun SpacesScreen(
+    uiState: FinanceAppUiState,
+    onSelectWorkspace: (String) -> Unit,
+    onOpenCreateWorkspace: () -> Unit,
+    onAddMember: (String, WorkspaceRole) -> Unit,
+    onUpdateMemberRole: (String, WorkspaceRole) -> Unit,
+    onRemoveMember: (String) -> Unit,
+    onSwitchActiveActor: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeWorkspace = uiState.activeWorkspace ?: return
+    val activeMember = uiState.activeMember
+    val isAdmin = activeMember?.role?.canManageWorkspace == true
+    var showAddMemberDialog by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            SectionLabel(text = "ESPACIO ACTIVO")
+            Spacer(modifier = Modifier.height(6.dp))
+            FinanceCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeWorkspace.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = FinanceTheme.colors.textPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Moneda fija: ${activeWorkspace.currency.displayName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = FinanceTheme.colors.textMuted
+                        )
+                    }
+                    StatusPill(
+                        text = if (activeWorkspace.isShared || uiState.members.size > 1) "Compartido" else "Individual",
+                        textColor = FinanceTheme.colors.positive,
+                        backgroundColor = FinanceTheme.colors.positiveSoft
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                uiState.members.forEachIndexed { index, member ->
+                    if (index > 0) Spacer(modifier = Modifier.height(10.dp))
+                    MemberRow(
+                        member = member,
+                        isCurrentActor = member.userId == activeMember?.userId,
+                        isOwner = member.userId == uiState.localProfile.userId,
+                        canManage = isAdmin,
+                        avatarColor = avatarPaletteColor(index),
+                        onChangeRole = { newRole -> onUpdateMemberRole(member.userId, newRole) },
+                        onRemove = { onRemoveMember(member.userId) },
+                        onSelectAsActor = { onSwitchActiveActor(member.userId) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "Los editores pueden registrar movimientos y pagos, pero quedan pendientes hasta que un Admin los apruebe.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+
+                if (isAdmin) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { showAddMemberDialog = true },
+                            shape = FinanceTheme.inputShape,
+                            colors = FinanceTheme.filledButtonColors(),
+                            border = FinanceTheme.filledButtonBorder(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PersonAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Agregar miembro")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            FinanceCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(FinanceTheme.colors.accentSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            tint = FinanceTheme.colors.accentContent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Vinculación remota entre Androids",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = FinanceTheme.colors.textPrimary
+                        )
+                        Text(
+                            text = "En Fase 6 se activará el enlace corto + QR vía Cloudflare Worker para unir dispositivos y sincronizar aprobaciones.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = FinanceTheme.colors.textMuted
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionLabel(text = "TUS ESPACIOS (${uiState.workspaces.size})")
+                TextButton(onClick = onOpenCreateWorkspace) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Nuevo espacio")
+                }
+            }
+        }
+
+        items(uiState.workspaces, key = { it.id }) { ws ->
+            val isSelected = ws.id == activeWorkspace.id
+            FinanceCard(onClick = { onSelectWorkspace(ws.id) }) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = ws.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = FinanceTheme.colors.textPrimary
+                        )
+                        Text(
+                            text = "${ws.currency.symbol} · ${ws.currency.name}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = FinanceTheme.colors.textMuted
+                        )
+                    }
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Activo",
+                            tint = FinanceTheme.colors.accentContent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(8.dp)) }
+    }
+
+    if (showAddMemberDialog) {
+        AddMemberDialog(
+            onDismiss = { showAddMemberDialog = false },
+            onConfirm = { name, role ->
+                onAddMember(name, role)
+                showAddMemberDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun MemberRow(
+    member: WorkspaceMember,
+    isCurrentActor: Boolean,
+    isOwner: Boolean,
+    canManage: Boolean,
+    avatarColor: Color,
+    onChangeRole: (WorkspaceRole) -> Unit,
+    onRemove: () -> Unit,
+    onSelectAsActor: () -> Unit
+) {
+    var roleMenuExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isCurrentActor) FinanceTheme.colors.surfaceElevated else Color.Transparent)
+            .clickable(onClick = onSelectAsActor)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(avatarColor.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Person,
+                contentDescription = null,
+                tint = avatarColor,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = member.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FinanceTheme.colors.textPrimary
+                )
+                if (isCurrentActor) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = "Vista activa",
+                        tint = FinanceTheme.colors.accentContent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Text(
+                text = roleDescription(member.role),
+                style = MaterialTheme.typography.bodyMedium,
+                color = FinanceTheme.colors.textMuted
+            )
+        }
+
+        Box {
+            StatusPill(
+                text = roleShortLabel(member.role),
+                textColor = when (member.role) {
+                    WorkspaceRole.ADMIN -> FinanceTheme.colors.accentContent
+                    WorkspaceRole.EDITOR -> FinanceTheme.colors.pending
+                    WorkspaceRole.VIEWER -> FinanceTheme.colors.textMuted
+                },
+                backgroundColor = when (member.role) {
+                    WorkspaceRole.ADMIN -> FinanceTheme.colors.accentSoft
+                    WorkspaceRole.EDITOR -> FinanceTheme.colors.pendingSoft
+                    WorkspaceRole.VIEWER -> FinanceTheme.colors.surfaceElevated
+                },
+                modifier = if (canManage && !isOwner) {
+                    Modifier.clickable { roleMenuExpanded = true }
+                } else {
+                    Modifier
+                }
+            )
+            DropdownMenu(
+                expanded = roleMenuExpanded,
+                onDismissRequest = { roleMenuExpanded = false }
+            ) {
+                WorkspaceRole.entries.forEach { role ->
+                    DropdownMenuItem(
+                        text = { Text(roleShortLabel(role)) },
+                        onClick = {
+                            roleMenuExpanded = false
+                            onChangeRole(role)
+                        }
+                    )
+                }
+            }
+        }
+
+        if (canManage && !isOwner) {
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Eliminar miembro",
+                    tint = FinanceTheme.colors.negative,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddMemberDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, WorkspaceRole) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf(WorkspaceRole.EDITOR) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FinanceTheme.colors.surfaceCard,
+        title = {
+            Text(
+                text = "Agregar miembro local",
+                style = MaterialTheme.typography.titleLarge,
+                color = FinanceTheme.colors.textPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre") },
+                    singleLine = true,
+                    shape = FinanceTheme.inputShape,
+                    colors = FinanceTheme.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Rol en el espacio",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = FinanceTheme.colors.textMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WorkspaceRole.entries.forEach { role ->
+                        FilterChip(
+                            selected = selectedRole == role,
+                            onClick = { selectedRole = role },
+                            label = { Text(roleShortLabel(role)) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name, selectedRole) },
+                enabled = name.trim().isNotEmpty(),
+                colors = FinanceTheme.filledButtonColors(),
+                shape = FinanceTheme.inputShape
+            ) {
+                Text("Agregar")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = FinanceTheme.inputShape
+            ) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+private fun roleShortLabel(role: WorkspaceRole): String = when (role) {
+    WorkspaceRole.ADMIN -> "Admin"
+    WorkspaceRole.EDITOR -> "Editor"
+    WorkspaceRole.VIEWER -> "Lector"
+}
+
+private fun roleDescription(role: WorkspaceRole): String = when (role) {
+    WorkspaceRole.ADMIN -> "Control total y aprobaciones"
+    WorkspaceRole.EDITOR -> "Registra con aprobación de Admin"
+    WorkspaceRole.VIEWER -> "Solo consulta"
+}
+
+private fun avatarPaletteColor(index: Int): Color {
+    val palette = listOf(
+        Color(0xFF64748B),
+        Color(0xFF14B8A6),
+        Color(0xFF8B5CF6),
+        Color(0xFFF59E0B),
+        Color(0xFF3B82F6)
+    )
+    return palette[index % palette.size]
+}

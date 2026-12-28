@@ -1,0 +1,526 @@
+package com.hectorzaga.financeapp
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hectorzaga.financeapp.domain.model.CurrencyCode
+import com.hectorzaga.financeapp.domain.model.ThemeMode
+import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.FinanceAppViewModel
+import com.hectorzaga.financeapp.ui.components.FinanceSlidingNavigationBar
+import com.hectorzaga.financeapp.ui.components.NavTabItem
+import com.hectorzaga.financeapp.ui.components.StatusPill
+import com.hectorzaga.financeapp.ui.screens.PhasePlaceholderScreen
+import com.hectorzaga.financeapp.ui.screens.SettingsScreen
+import com.hectorzaga.financeapp.ui.screens.SpacesScreen
+import com.hectorzaga.financeapp.ui.theme.FinanceAppTheme
+import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.math.abs
+
+private enum class MainTab(
+    val label: String,
+    val icon: ImageVector
+) {
+    DASHBOARD("Resumen", Icons.Rounded.Dashboard),
+    MOVEMENTS("Movim.", Icons.Rounded.SwapHoriz),
+    RECURRING("Fijos", Icons.Rounded.CalendarMonth),
+    STATS("Estadíst.", Icons.Rounded.BarChart),
+    SPACES("Espacios", Icons.Rounded.Groups)
+}
+
+private data class DirectTabJump(val fromPage: Int, val toPage: Int)
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val app = application as FinanceApplication
+
+        setContent {
+            val viewModel: FinanceAppViewModel = viewModel(
+                factory = FinanceAppViewModel.factory(app.repository, app.preferences)
+            )
+            val uiState by viewModel.uiState.collectAsState()
+
+            val systemDark = isSystemInDarkTheme()
+            val (darkTheme, pureBlack) = when (uiState.themePreferences.themeMode) {
+                ThemeMode.DARK -> true to false
+                ThemeMode.OLED -> true to true
+                ThemeMode.LIGHT -> false to false
+                ThemeMode.SYSTEM -> systemDark to false
+            }
+
+            FinanceAppTheme(
+                darkTheme = darkTheme,
+                pureBlackBackground = pureBlack
+            ) {
+                FinanceAppRoot(
+                    uiState = uiState,
+                    viewModel = viewModel
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FinanceAppRoot(
+    uiState: FinanceAppUiState,
+    viewModel: FinanceAppViewModel
+) {
+    var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.SPACES.ordinal) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showWorkspaceSheet by remember { mutableStateOf(false) }
+    var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showSettings) {
+        showSettings = false
+    }
+
+    AnimatedContent(
+        targetState = showSettings,
+        label = "SettingsTransition"
+    ) { inSettings ->
+        if (inSettings) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(FinanceTheme.colors.canvas)
+                    .statusBarsPadding()
+            ) {
+                SettingsScreen(
+                    uiState = uiState,
+                    onBack = { showSettings = false },
+                    onSelectThemeMode = viewModel::updateThemeMode,
+                    onSaveProfileName = viewModel::updateProfileName
+                )
+            }
+        } else {
+            val pagerState = rememberPagerState(
+                initialPage = selectedTabIndex,
+                pageCount = { MainTab.entries.size }
+            )
+            var pendingTargetPage by remember { mutableStateOf<Int?>(null) }
+            var directJump by remember { mutableStateOf<DirectTabJump?>(null) }
+            val directJumpProgress = remember { Animatable(0f) }
+
+            LaunchedEffect(pagerState) {
+                snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+                    .distinctUntilChanged()
+                    .collect { (settled, scrolling) ->
+                        if (!scrolling && pendingTargetPage == null && directJump == null && selectedTabIndex != settled) {
+                            selectedTabIndex = settled
+                        }
+                    }
+            }
+
+            LaunchedEffect(selectedTabIndex) {
+                val targetPage = selectedTabIndex
+                val startPage = pagerState.currentPage
+                if (startPage != targetPage || pagerState.currentPageOffsetFraction != 0f) {
+                    pendingTargetPage = targetPage
+                    try {
+                        if (abs(targetPage - startPage) >= 2 && directJump == null) {
+                            directJump = DirectTabJump(startPage, targetPage)
+                            directJumpProgress.snapTo(0f)
+                            pagerState.scrollToPage(targetPage)
+                            directJumpProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                            )
+                        } else {
+                            directJump = null
+                            pagerState.animateScrollToPage(
+                                page = targetPage,
+                                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    } finally {
+                        if (pendingTargetPage == targetPage) {
+                            pendingTargetPage = null
+                            directJump = null
+                        }
+                    }
+                }
+            }
+
+            val navOffsetProvider: () -> Float = {
+                directJump?.let { jump ->
+                    jump.fromPage + (jump.toPage - jump.fromPage) * directJumpProgress.value
+                } ?: (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    .coerceIn(0f, (MainTab.entries.size - 1).toFloat())
+            }
+
+            val navItems = remember {
+                MainTab.entries.map { NavTabItem(label = it.label, icon = it.icon) }
+            }
+
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = FinanceTheme.colors.canvas,
+                topBar = {
+                    FinanceTopBar(
+                        uiState = uiState,
+                        onOpenWorkspacePicker = { showWorkspaceSheet = true },
+                        onOpenSettings = { showSettings = true }
+                    )
+                },
+                bottomBar = {
+                    FinanceSlidingNavigationBar(
+                        tabs = navItems,
+                        animatedPageOffsetProvider = navOffsetProvider,
+                        onTabSelected = { selectedTabIndex = it }
+                    )
+                }
+            ) { innerPadding ->
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) { page ->
+                    when (MainTab.entries[page]) {
+                        MainTab.DASHBOARD -> PhasePlaceholderScreen(
+                            title = "Resumen financiero",
+                            subtitle = "KPIs del mes, evolución de ingresos vs. gastos y próximos vencimientos.",
+                            phaseLabel = "Fase 5",
+                            icon = Icons.Rounded.Dashboard,
+                            uiState = uiState
+                        )
+                        MainTab.MOVEMENTS -> PhasePlaceholderScreen(
+                            title = "Movimientos",
+                            subtitle = "Registro rápido de ingresos y gastos con bandeja de aprobaciones para Editores.",
+                            phaseLabel = "Fase 3",
+                            icon = Icons.Rounded.SwapHoriz,
+                            uiState = uiState
+                        )
+                        MainTab.RECURRING -> PhasePlaceholderScreen(
+                            title = "Gastos fijos",
+                            subtitle = "Plantillas recurrentes, obligaciones mensuales y pagos totales o parciales.",
+                            phaseLabel = "Fase 4",
+                            icon = Icons.Rounded.CalendarMonth,
+                            uiState = uiState
+                        )
+                        MainTab.STATS -> PhasePlaceholderScreen(
+                            title = "Estadísticas",
+                            subtitle = "Comparativas entre períodos, ranking por categoría, ahorro y exportación CSV.",
+                            phaseLabel = "Fase 5",
+                            icon = Icons.Rounded.BarChart,
+                            uiState = uiState
+                        )
+                        MainTab.SPACES -> SpacesScreen(
+                            uiState = uiState,
+                            onSelectWorkspace = viewModel::selectWorkspace,
+                            onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
+                            onAddMember = viewModel::addMember,
+                            onUpdateMemberRole = viewModel::updateMemberRole,
+                            onRemoveMember = viewModel::removeMember,
+                            onSwitchActiveActor = viewModel::switchActiveActor
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showWorkspaceSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showWorkspaceSheet = false },
+            containerColor = FinanceTheme.colors.surfaceCard
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Cambiar espacio financiero",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+                uiState.workspaces.forEach { ws ->
+                    val active = ws.id == uiState.activeWorkspace?.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (active) FinanceTheme.colors.accentSoft
+                                else FinanceTheme.colors.surfaceElevated
+                            )
+                            .clickable {
+                                viewModel.selectWorkspace(ws.id)
+                                showWorkspaceSheet = false
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = ws.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                            Text(
+                                text = ws.currency.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                        }
+                        if (active) {
+                            StatusPill(
+                                text = "Activo",
+                                textColor = FinanceTheme.colors.accentContent,
+                                backgroundColor = FinanceTheme.colors.surfaceCard
+                            )
+                        }
+                    }
+                }
+                Button(
+                    onClick = {
+                        showWorkspaceSheet = false
+                        showCreateWorkspaceDialog = true
+                    },
+                    colors = FinanceTheme.filledButtonColors(),
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Crear nuevo espacio")
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (showCreateWorkspaceDialog) {
+        CreateWorkspaceDialog(
+            onDismiss = { showCreateWorkspaceDialog = false },
+            onConfirm = { name, currency, isShared ->
+                viewModel.createWorkspace(name, currency, isShared)
+                showCreateWorkspaceDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun FinanceTopBar(
+    uiState: FinanceAppUiState,
+    onOpenWorkspacePicker: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(FinanceTheme.colors.surfaceCard)
+                .clickable(onClick = onOpenWorkspacePicker)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column {
+                Text(
+                    text = uiState.activeWorkspace?.name ?: "FinanceApp",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FinanceTheme.colors.textPrimary
+                )
+                val roleText = when (uiState.activeMember?.role) {
+                    WorkspaceRole.ADMIN -> "Admin"
+                    WorkspaceRole.EDITOR -> "Editor"
+                    WorkspaceRole.VIEWER -> "Lector"
+                    null -> ""
+                }
+                val currencySymbol = uiState.activeWorkspace?.currency?.symbol ?: ""
+                if (roleText.isNotEmpty()) {
+                    Text(
+                        text = "$currencySymbol · $roleText (${uiState.activeMember?.displayName.orEmpty()})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Cambiar espacio",
+                tint = FinanceTheme.colors.textMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(FinanceTheme.colors.surfaceCard)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Settings,
+                contentDescription = "Configuración",
+                tint = FinanceTheme.colors.textPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CreateWorkspaceDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, CurrencyCode, Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var selectedCurrency by remember { mutableStateOf(CurrencyCode.PEN) }
+    var isShared by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FinanceTheme.colors.surfaceCard,
+        title = {
+            Text(
+                text = "Nuevo espacio financiero",
+                style = MaterialTheme.typography.titleLarge,
+                color = FinanceTheme.colors.textPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre (ej. Hogar, Negocio)") },
+                    singleLine = true,
+                    shape = FinanceTheme.inputShape,
+                    colors = FinanceTheme.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Moneda fija del espacio",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = FinanceTheme.colors.textMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(CurrencyCode.PEN, CurrencyCode.USD, CurrencyCode.EUR).forEach { code ->
+                        FilterChip(
+                            selected = selectedCurrency == code,
+                            onClick = { selectedCurrency = code },
+                            label = { Text("${code.symbol} ${code.name}") }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Espacio compartido",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    Switch(
+                        checked = isShared,
+                        onCheckedChange = { isShared = it }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name, selectedCurrency, isShared) },
+                enabled = name.trim().isNotEmpty(),
+                colors = FinanceTheme.filledButtonColors(),
+                shape = FinanceTheme.inputShape
+            ) {
+                Text("Crear")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = FinanceTheme.inputShape
+            ) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
