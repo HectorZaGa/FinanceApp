@@ -4,26 +4,31 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.hectorzaga.financeapp.data.preferences.LocalPreferencesStore
+import com.hectorzaga.financeapp.data.remote.WorkerSyncClient
 import com.hectorzaga.financeapp.domain.model.ActivityLog
 import com.hectorzaga.financeapp.domain.model.AppThemePreferences
 import com.hectorzaga.financeapp.domain.model.ApprovalStatus
 import com.hectorzaga.financeapp.domain.model.Category
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
+import com.hectorzaga.financeapp.domain.model.InviteLinkResult
 import com.hectorzaga.financeapp.domain.model.LocalUserProfile
 import com.hectorzaga.financeapp.domain.model.OccurrencePayment
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
 import com.hectorzaga.financeapp.domain.model.RecurringFrequency
 import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
 import com.hectorzaga.financeapp.domain.model.RecurringTemplate
+import com.hectorzaga.financeapp.domain.model.RemoteInvitePreview
 import com.hectorzaga.financeapp.domain.model.ThemeMode
 import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.Workspace
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.domain.model.WorkspaceSnapshot
 import com.hectorzaga.financeapp.domain.repository.FinanceRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +38,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.time.YearMonth
 import java.util.UUID
 
@@ -40,6 +47,10 @@ data class FinanceAppUiState(
     val isReady: Boolean = false,
     val localProfile: LocalUserProfile = LocalUserProfile("", "Administrador"),
     val themePreferences: AppThemePreferences = AppThemePreferences(),
+    val workerBaseUrl: String = LocalPreferencesStore.DEFAULT_WORKER_URL,
+    val isSyncBusy: Boolean = false,
+    val activeInviteLink: InviteLinkResult? = null,
+    val pendingInvitePreview: RemoteInvitePreview? = null,
     val workspaces: List<Workspace> = emptyList(),
     val activeWorkspace: Workspace? = null,
     val members: List<WorkspaceMember> = emptyList(),
@@ -57,11 +68,22 @@ data class FinanceAppUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 class FinanceAppViewModel(
     private val repository: FinanceRepository,
-    private val preferences: LocalPreferencesStore
+    private val preferences: LocalPreferencesStore,
+    private val syncClient: WorkerSyncClient
 ) : ViewModel() {
+
+    private val backupJson = Json {
+        prettyPrint = true
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val _isSyncBusy = MutableStateFlow(false)
+    private val _activeInviteLink = MutableStateFlow<InviteLinkResult?>(null)
+    private val _pendingInvitePreview = MutableStateFlow<RemoteInvitePreview?>(null)
 
     private val workspacesFlow = repository.observeWorkspaces()
 
@@ -132,11 +154,21 @@ class FinanceAppViewModel(
         RecurringSlice(templates, occurrences, payments)
     }
 
+    private val syncStateFlow = combine(
+        preferences.workerBaseUrl,
+        _isSyncBusy,
+        _activeInviteLink,
+        _pendingInvitePreview
+    ) { url, busy, invite, preview ->
+        SyncSlice(url, busy, invite, preview)
+    }
+
     val uiState: StateFlow<FinanceAppUiState> = combine(
         baseStateFlow,
         coreDataFlow,
-        recurringDataFlow
-    ) { base, core, rec ->
+        recurringDataFlow,
+        syncStateFlow
+    ) { base, core, rec, sync ->
         val activeUserId = base.actorOverrideUserId ?: base.profile.userId
         val activeMember = core.members.firstOrNull { it.userId == activeUserId }
             ?: core.members.firstOrNull { it.userId == base.profile.userId }
@@ -147,6 +179,10 @@ class FinanceAppViewModel(
             isReady = base.activeWorkspace != null,
             localProfile = base.profile,
             themePreferences = base.theme,
+            workerBaseUrl = sync.workerBaseUrl,
+            isSyncBusy = sync.isBusy,
+            activeInviteLink = sync.activeInviteLink,
+            pendingInvitePreview = sync.pendingInvitePreview,
             workspaces = base.workspaces,
             activeWorkspace = base.activeWorkspace,
             members = core.members,
@@ -263,13 +299,7 @@ class FinanceAppViewModel(
     }
 
     // Categorías
-    fun createCategory(
-        name: String,
-        description: String,
-        iconKey: String,
-        colorHex: String,
-        type: TransactionType
-    ) {
+    fun createCategory(name: String, description: String, iconKey: String, colorHex: String, type: TransactionType) {
         val state = uiState.value
         val ws = state.activeWorkspace ?: return
         val actor = state.activeMember ?: return
@@ -277,57 +307,26 @@ class FinanceAppViewModel(
 
         viewModelScope.launch {
             runCatching {
-                repository.createCategory(
-                    workspaceId = ws.id,
-                    name = name,
-                    description = description,
-                    iconKey = iconKey,
-                    colorHex = colorHex,
-                    type = type,
-                    actorId = actor.userId,
-                    actorName = actor.displayName
-                )
-            }.onSuccess {
-                _messages.tryEmit("Categoría \"${it.name}\" creada")
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo crear la categoría")
-            }
+                repository.createCategory(ws.id, name, description, iconKey, colorHex, type, actor.userId, actor.displayName)
+            }.onSuccess { _messages.tryEmit("Categoría \"${it.name}\" creada") }
+                .onFailure { _messages.tryEmit(it.message ?: "No se pudo crear la categoría") }
         }
     }
 
-    fun updateCategory(
-        categoryId: String,
-        name: String,
-        description: String,
-        iconKey: String,
-        colorHex: String
-    ) {
+    fun updateCategory(categoryId: String, name: String, description: String, iconKey: String, colorHex: String) {
         val actor = uiState.value.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             runCatching {
-                repository.updateCategory(
-                    categoryId = categoryId,
-                    name = name,
-                    description = description,
-                    iconKey = iconKey,
-                    colorHex = colorHex,
-                    actorId = actor.userId,
-                    actorName = actor.displayName
-                )
-            }.onSuccess {
-                _messages.tryEmit("Categoría actualizada")
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo actualizar la categoría")
-            }
+                repository.updateCategory(categoryId, name, description, iconKey, colorHex, actor.userId, actor.displayName)
+            }.onSuccess { _messages.tryEmit("Categoría actualizada") }
+                .onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar la categoría") }
         }
     }
 
     fun toggleCategoryActive(categoryId: String, isActive: Boolean) {
         val actor = uiState.value.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             repository.setCategoryActive(categoryId, isActive, actor.userId, actor.displayName)
             _messages.tryEmit(if (isActive) "Categoría activada" else "Categoría desactivada")
@@ -337,14 +336,12 @@ class FinanceAppViewModel(
     fun deleteCategoryIfUnused(categoryId: String) {
         val actor = uiState.value.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             val deleted = repository.deleteCategoryIfUnused(categoryId, actor.userId, actor.displayName)
-            if (deleted) {
-                _messages.tryEmit("Categoría eliminada")
-            } else {
-                _messages.tryEmit("Tiene movimientos asociados. Desactívala en lugar de eliminarla.")
-            }
+            _messages.tryEmit(
+                if (deleted) "Categoría eliminada"
+                else "Tiene movimientos asociados. Desactívala en lugar de eliminarla."
+            )
         }
     }
 
@@ -354,43 +351,28 @@ class FinanceAppViewModel(
         val ws = state.activeWorkspace ?: return
         val actor = state.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             runCatching {
-                repository.createPaymentMethod(
-                    workspaceId = ws.id,
-                    name = name,
-                    iconKey = iconKey,
-                    actorId = actor.userId,
-                    actorName = actor.displayName
-                )
-            }.onSuccess {
-                _messages.tryEmit("Método \"${it.name}\" agregado")
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo crear el método de pago")
-            }
+                repository.createPaymentMethod(ws.id, name, iconKey, actor.userId, actor.displayName)
+            }.onSuccess { _messages.tryEmit("Método \"${it.name}\" agregado") }
+                .onFailure { _messages.tryEmit(it.message ?: "No se pudo crear el método de pago") }
         }
     }
 
     fun updatePaymentMethod(paymentMethodId: String, name: String, iconKey: String) {
         val actor = uiState.value.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             runCatching {
                 repository.updatePaymentMethod(paymentMethodId, name, iconKey, actor.userId, actor.displayName)
-            }.onSuccess {
-                _messages.tryEmit("Método de pago actualizado")
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo actualizar el método de pago")
-            }
+            }.onSuccess { _messages.tryEmit("Método de pago actualizado") }
+                .onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar el método de pago") }
         }
     }
 
     fun togglePaymentMethodActive(paymentMethodId: String, isActive: Boolean) {
         val actor = uiState.value.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             repository.setPaymentMethodActive(paymentMethodId, isActive, actor.userId, actor.displayName)
             _messages.tryEmit(if (isActive) "Método activado" else "Método desactivado")
@@ -400,14 +382,12 @@ class FinanceAppViewModel(
     fun deletePaymentMethodIfUnused(paymentMethodId: String) {
         val actor = uiState.value.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             val deleted = repository.deletePaymentMethodIfUnused(paymentMethodId, actor.userId, actor.displayName)
-            if (deleted) {
-                _messages.tryEmit("Método de pago eliminado")
-            } else {
-                _messages.tryEmit("Tiene movimientos asociados. Desactívalo en lugar de eliminarlo.")
-            }
+            _messages.tryEmit(
+                if (deleted) "Método de pago eliminado"
+                else "Tiene movimientos asociados. Desactívalo en lugar de eliminarlo."
+            )
         }
     }
 
@@ -424,21 +404,11 @@ class FinanceAppViewModel(
         val state = uiState.value
         val ws = state.activeWorkspace ?: return
         val actor = state.activeMember ?: return
-
         viewModelScope.launch {
             runCatching {
                 repository.createTransaction(
-                    workspaceId = ws.id,
-                    type = type,
-                    description = description,
-                    amountCents = amountCents,
-                    occurredOnEpochDay = occurredOnEpochDay,
-                    categoryId = categoryId,
-                    paymentMethodId = paymentMethodId,
-                    notes = notes,
-                    actorId = actor.userId,
-                    actorName = actor.displayName,
-                    actorRole = actor.role
+                    ws.id, type, description, amountCents, occurredOnEpochDay,
+                    categoryId, paymentMethodId, notes, actor.userId, actor.displayName, actor.role
                 )
             }.onSuccess { created ->
                 val msg = if (created.approvalStatus == ApprovalStatus.PENDING_APPROVAL) {
@@ -447,9 +417,7 @@ class FinanceAppViewModel(
                     "Movimiento registrado"
                 }
                 _messages.tryEmit(msg)
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo registrar el movimiento")
-            }
+            }.onFailure { _messages.tryEmit(it.message ?: "No se pudo registrar el movimiento") }
         }
     }
 
@@ -467,23 +435,11 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.updateTransaction(
-                    transactionId = transactionId,
-                    type = type,
-                    description = description,
-                    amountCents = amountCents,
-                    occurredOnEpochDay = occurredOnEpochDay,
-                    categoryId = categoryId,
-                    paymentMethodId = paymentMethodId,
-                    notes = notes,
-                    actorId = actor.userId,
-                    actorName = actor.displayName,
-                    actorRole = actor.role
+                    transactionId, type, description, amountCents, occurredOnEpochDay,
+                    categoryId, paymentMethodId, notes, actor.userId, actor.displayName, actor.role
                 )
-            }.onSuccess {
-                _messages.tryEmit("Movimiento actualizado")
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo actualizar el movimiento")
-            }
+            }.onSuccess { _messages.tryEmit("Movimiento actualizado") }
+                .onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar el movimiento") }
         }
     }
 
@@ -491,32 +447,17 @@ class FinanceAppViewModel(
         val actor = uiState.value.activeMember ?: return
         viewModelScope.launch {
             runCatching {
-                repository.deleteTransaction(
-                    transactionId = transactionId,
-                    actorId = actor.userId,
-                    actorName = actor.displayName,
-                    actorRole = actor.role
-                )
-            }.onSuccess {
-                _messages.tryEmit("Movimiento eliminado")
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo eliminar el movimiento")
-            }
+                repository.deleteTransaction(transactionId, actor.userId, actor.displayName, actor.role)
+            }.onSuccess { _messages.tryEmit("Movimiento eliminado") }
+                .onFailure { _messages.tryEmit(it.message ?: "No se pudo eliminar el movimiento") }
         }
     }
 
     fun reviewTransaction(transactionId: String, approve: Boolean, rejectionReason: String? = null) {
         val actor = uiState.value.activeMember ?: return
         if (!actor.role.canApproveRecords) return
-
         viewModelScope.launch {
-            repository.reviewTransaction(
-                transactionId = transactionId,
-                approve = approve,
-                rejectionReason = rejectionReason,
-                reviewerId = actor.userId,
-                reviewerName = actor.displayName
-            )
+            repository.reviewTransaction(transactionId, approve, rejectionReason, actor.userId, actor.displayName)
             _messages.tryEmit(if (approve) "Movimiento aprobado" else "Movimiento rechazado")
         }
     }
@@ -548,36 +489,20 @@ class FinanceAppViewModel(
         val ws = state.activeWorkspace ?: return
         val actor = state.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             runCatching {
                 repository.createRecurringTemplate(
-                    workspaceId = ws.id,
-                    type = type,
-                    name = name,
-                    description = description,
-                    expectedAmountCents = expectedAmountCents,
-                    categoryId = categoryId,
-                    frequency = frequency,
-                    customIntervalDays = customIntervalDays,
-                    startDateEpochDay = startDateEpochDay,
-                    endDateEpochDay = endDateEpochDay,
-                    dueDayOfMonth = dueDayOfMonth,
-                    responsibleUserId = responsibleUserId,
-                    notes = notes,
-                    actorId = actor.userId,
-                    actorName = actor.displayName
+                    ws.id, type, name, description, expectedAmountCents, categoryId,
+                    frequency, customIntervalDays, startDateEpochDay, endDateEpochDay,
+                    dueDayOfMonth, responsibleUserId, notes, actor.userId, actor.displayName
                 )
                 repository.ensureOccurrencesForMonth(ws.id, visibleMonth.year, visibleMonth.monthValue)
                 val nowYm = YearMonth.now()
                 if (nowYm != visibleMonth) {
                     repository.ensureOccurrencesForMonth(ws.id, nowYm.year, nowYm.monthValue)
                 }
-            }.onSuccess {
-                _messages.tryEmit("Gasto recurrente creado")
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo crear el gasto recurrente")
-            }
+            }.onSuccess { _messages.tryEmit("Gasto recurrente creado") }
+                .onFailure { _messages.tryEmit(it.message ?: "No se pudo crear el gasto recurrente") }
         }
     }
 
@@ -601,34 +526,19 @@ class FinanceAppViewModel(
         val ws = state.activeWorkspace ?: return
         val actor = state.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             runCatching {
                 repository.updateRecurringTemplate(
-                    templateId = templateId,
-                    name = name,
-                    description = description,
-                    expectedAmountCents = expectedAmountCents,
-                    categoryId = categoryId,
-                    frequency = frequency,
-                    customIntervalDays = customIntervalDays,
-                    endDateEpochDay = endDateEpochDay,
-                    dueDayOfMonth = dueDayOfMonth,
-                    responsibleUserId = responsibleUserId,
-                    isActive = isActive,
-                    notes = notes,
-                    applyToPendingFromEpochDay = applyToPendingFromEpochDay,
-                    actorId = actor.userId,
-                    actorName = actor.displayName
+                    templateId, name, description, expectedAmountCents, categoryId,
+                    frequency, customIntervalDays, endDateEpochDay, dueDayOfMonth,
+                    responsibleUserId, isActive, notes, applyToPendingFromEpochDay,
+                    actor.userId, actor.displayName
                 )
                 if (isActive) {
                     repository.ensureOccurrencesForMonth(ws.id, visibleMonth.year, visibleMonth.monthValue)
                 }
-            }.onSuccess {
-                _messages.tryEmit("Plantilla actualizada (historial preservado)")
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo actualizar la plantilla")
-            }
+            }.onSuccess { _messages.tryEmit("Plantilla actualizada (historial preservado)") }
+                .onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar la plantilla") }
         }
     }
 
@@ -637,7 +547,6 @@ class FinanceAppViewModel(
         val ws = state.activeWorkspace ?: return
         val actor = state.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             repository.setRecurringTemplateActive(templateId, isActive, actor.userId, actor.displayName)
             if (isActive) {
@@ -658,32 +567,24 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.recordOccurrencePayment(
-                    occurrenceId = occurrenceId,
-                    amountCents = amountCents,
-                    paidOnEpochDay = paidOnEpochDay,
-                    paymentMethodId = paymentMethodId,
-                    notes = notes,
-                    actorId = actor.userId,
-                    actorName = actor.displayName,
-                    actorRole = actor.role
+                    occurrenceId, amountCents, paidOnEpochDay, paymentMethodId, notes,
+                    actor.userId, actor.displayName, actor.role
                 )
             }.onSuccess { payment ->
-                val msg = if (payment.approvalStatus == ApprovalStatus.PENDING_APPROVAL) {
-                    "Pago enviado para aprobación del Admin"
-                } else {
-                    "Pago registrado correctamente"
-                }
-                _messages.tryEmit(msg)
-            }.onFailure {
-                _messages.tryEmit(it.message ?: "No se pudo registrar el pago")
-            }
+                _messages.tryEmit(
+                    if (payment.approvalStatus == ApprovalStatus.PENDING_APPROVAL) {
+                        "Pago enviado para aprobación del Admin"
+                    } else {
+                        "Pago registrado correctamente"
+                    }
+                )
+            }.onFailure { _messages.tryEmit(it.message ?: "No se pudo registrar el pago") }
         }
     }
 
     fun setOccurrenceCancelled(occurrenceId: String, cancelled: Boolean) {
         val actor = uiState.value.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             repository.setOccurrenceCancelled(occurrenceId, cancelled, actor.userId, actor.displayName)
             _messages.tryEmit(if (cancelled) "Obligación cancelada" else "Obligación reabierta")
@@ -693,10 +594,204 @@ class FinanceAppViewModel(
     fun voidOccurrencePayment(paymentId: String) {
         val actor = uiState.value.activeMember ?: return
         if (!actor.role.canManageWorkspace) return
-
         viewModelScope.launch {
             repository.voidOccurrencePayment(paymentId, actor.userId, actor.displayName)
             _messages.tryEmit("Pago anulado y movimiento revertido")
+        }
+    }
+
+    // Fase 6: Vinculación remota (Cloudflare Worker) y respaldo JSON
+    fun createRemoteInvite(assignedRole: WorkspaceRole) {
+        val state = uiState.value
+        val ws = state.activeWorkspace ?: return
+        val actor = state.activeMember ?: return
+        if (!actor.role.canManageWorkspace) return
+        if (_isSyncBusy.value) return
+
+        viewModelScope.launch {
+            _isSyncBusy.value = true
+            try {
+                val snapshot = repository.exportWorkspaceSnapshot(ws.id)
+                    ?: throw IllegalStateException("No se pudo preparar el espacio para compartir.")
+                val result = syncClient.createInvite(
+                    baseUrl = state.workerBaseUrl,
+                    existingCode = ws.inviteCode,
+                    assignedRole = assignedRole,
+                    hostUserId = actor.userId,
+                    hostDisplayName = actor.displayName,
+                    snapshot = snapshot
+                )
+                result.onSuccess { invite ->
+                    repository.linkWorkspaceInviteCode(ws.id, invite.code, actor.userId, actor.displayName)
+                    _activeInviteLink.value = invite
+                    _messages.tryEmit("Enlace remoto listo (${invite.code})")
+                }.onFailure { err ->
+                    _messages.tryEmit(err.message ?: "Error al conectar con el Worker")
+                }
+            } catch (e: Exception) {
+                _messages.tryEmit(e.message ?: "No se pudo generar la invitación")
+            } finally {
+                _isSyncBusy.value = false
+            }
+        }
+    }
+
+    fun dismissInviteLink() {
+        _activeInviteLink.value = null
+    }
+
+    fun resolveRemoteInvite(rawCodeOrUrl: String) {
+        if (_isSyncBusy.value) return
+        val baseUrl = uiState.value.workerBaseUrl
+        viewModelScope.launch {
+            _isSyncBusy.value = true
+            try {
+                syncClient.fetchInvite(baseUrl, rawCodeOrUrl)
+                    .onSuccess { preview ->
+                        _pendingInvitePreview.value = preview
+                    }
+                    .onFailure { err ->
+                        _messages.tryEmit(err.message ?: "No se encontró la invitación")
+                    }
+            } finally {
+                _isSyncBusy.value = false
+            }
+        }
+    }
+
+    fun confirmJoinPendingInvite() {
+        val preview = _pendingInvitePreview.value ?: return
+        val profile = uiState.value.localProfile
+        val baseUrl = uiState.value.workerBaseUrl
+
+        viewModelScope.launch {
+            _isSyncBusy.value = true
+            try {
+                val joinedWs = repository.importOrMergeWorkspaceSnapshot(
+                    snapshot = preview.snapshot,
+                    localUserId = profile.userId,
+                    localDisplayName = profile.displayName,
+                    assignedRoleIfJoining = preview.assignedRole,
+                    remoteInviteCode = preview.code
+                )
+                preferences.setActiveWorkspaceId(joinedWs.id)
+                _pendingInvitePreview.value = null
+
+                // Notificar al Worker que este dispositivo se unió como miembro
+                val updatedSnapshot = repository.exportWorkspaceSnapshot(joinedWs.id)
+                if (updatedSnapshot != null) {
+                    syncClient.syncWorkspace(
+                        baseUrl = baseUrl,
+                        roomCode = preview.code,
+                        actorId = profile.userId,
+                        actorName = profile.displayName,
+                        actorRole = preview.assignedRole,
+                        localSnapshot = updatedSnapshot
+                    )
+                }
+                _messages.tryEmit("Te uniste a \"${joinedWs.name}\" como ${preview.assignedRole.name}")
+            } catch (e: Exception) {
+                _messages.tryEmit(e.message ?: "No se pudo completar la unión")
+            } finally {
+                _isSyncBusy.value = false
+            }
+        }
+    }
+
+    fun dismissPendingInvite() {
+        _pendingInvitePreview.value = null
+    }
+
+    fun syncActiveWorkspace() {
+        val state = uiState.value
+        val ws = state.activeWorkspace ?: return
+        val roomCode = ws.inviteCode ?: return
+        val actor = state.activeMember ?: return
+        if (_isSyncBusy.value) return
+
+        viewModelScope.launch {
+            _isSyncBusy.value = true
+            try {
+                val localSnapshot = repository.exportWorkspaceSnapshot(ws.id)
+                    ?: throw IllegalStateException("No se pudo leer el espacio local.")
+                val result = syncClient.syncWorkspace(
+                    baseUrl = state.workerBaseUrl,
+                    roomCode = roomCode,
+                    actorId = actor.userId,
+                    actorName = actor.displayName,
+                    actorRole = actor.role,
+                    localSnapshot = localSnapshot
+                )
+                result.onSuccess { mergedRemote ->
+                    repository.importOrMergeWorkspaceSnapshot(
+                        snapshot = mergedRemote,
+                        localUserId = state.localProfile.userId,
+                        localDisplayName = state.localProfile.displayName,
+                        assignedRoleIfJoining = actor.role,
+                        remoteInviteCode = roomCode
+                    )
+                    _messages.tryEmit("Espacio sincronizado con el servidor")
+                }.onFailure { err ->
+                    _messages.tryEmit(err.message ?: "Error al sincronizar")
+                }
+            } finally {
+                _isSyncBusy.value = false
+            }
+        }
+    }
+
+    fun updateWorkerBaseUrl(url: String) {
+        preferences.updateWorkerBaseUrl(url)
+        _messages.tryEmit("URL del Worker guardada")
+    }
+
+    fun testWorkerConnection() {
+        if (_isSyncBusy.value) return
+        val baseUrl = uiState.value.workerBaseUrl
+        viewModelScope.launch {
+            _isSyncBusy.value = true
+            try {
+                syncClient.checkHealth(baseUrl)
+                    .onSuccess { service -> _messages.tryEmit("Conexión OK ($service)") }
+                    .onFailure { err -> _messages.tryEmit("Sin conexión: ${err.message}") }
+            } finally {
+                _isSyncBusy.value = false
+            }
+        }
+    }
+
+    fun exportActiveWorkspaceBackup(onJsonReady: (workspaceName: String, jsonText: String) -> Unit) {
+        val ws = uiState.value.activeWorkspace ?: return
+        viewModelScope.launch {
+            val snapshot = repository.exportWorkspaceSnapshot(ws.id)
+            if (snapshot == null) {
+                _messages.tryEmit("No se pudo exportar el espacio.")
+            } else {
+                val encoded = backupJson.encodeToString(snapshot)
+                onJsonReady(ws.name, encoded)
+            }
+        }
+    }
+
+    fun importWorkspaceBackupJson(jsonText: String) {
+        val profile = uiState.value.localProfile
+        viewModelScope.launch {
+            runCatching {
+                val snapshot = backupJson.decodeFromString<WorkspaceSnapshot>(jsonText)
+                val imported = repository.importOrMergeWorkspaceSnapshot(
+                    snapshot = snapshot,
+                    localUserId = profile.userId,
+                    localDisplayName = profile.displayName,
+                    assignedRoleIfJoining = WorkspaceRole.ADMIN,
+                    remoteInviteCode = snapshot.workspace.inviteCode
+                )
+                preferences.setActiveWorkspaceId(imported.id)
+                imported
+            }.onSuccess { ws ->
+                _messages.tryEmit("Respaldo importado: \"${ws.name}\"")
+            }.onFailure { err ->
+                _messages.tryEmit("Archivo de respaldo inválido: ${err.message}")
+            }
         }
     }
 
@@ -735,14 +830,22 @@ class FinanceAppViewModel(
         val payments: List<OccurrencePayment>
     )
 
+    private data class SyncSlice(
+        val workerBaseUrl: String,
+        val isBusy: Boolean,
+        val activeInviteLink: InviteLinkResult?,
+        val pendingInvitePreview: RemoteInvitePreview?
+    )
+
     companion object {
         fun factory(
             repository: FinanceRepository,
-            preferences: LocalPreferencesStore
+            preferences: LocalPreferencesStore,
+            syncClient: WorkerSyncClient
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                FinanceAppViewModel(repository, preferences) as T
+                FinanceAppViewModel(repository, preferences, syncClient) as T
         }
     }
 }

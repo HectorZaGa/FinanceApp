@@ -29,6 +29,12 @@ class LocalPreferencesStore(context: Context) {
     private val _activeActorOverrideUserId = MutableStateFlow<String?>(null)
     val activeActorOverrideUserId: StateFlow<String?> = _activeActorOverrideUserId.asStateFlow()
 
+    private val _workerBaseUrl = MutableStateFlow(
+        prefs.getString(KEY_WORKER_BASE_URL, null)?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_WORKER_URL
+    )
+    val workerBaseUrl: StateFlow<String> = _workerBaseUrl.asStateFlow()
+
     private fun loadOrCreateProfile(): LocalUserProfile {
         val existingId = prefs.getString(KEY_USER_ID, null)
         val userId = existingId ?: UUID.randomUUID().toString().also {
@@ -68,12 +74,20 @@ class LocalPreferencesStore(context: Context) {
         _activeActorOverrideUserId.value = userId
     }
 
+    fun updateWorkerBaseUrl(url: String) {
+        val normalized = url.trim().trimEnd('/').ifEmpty { DEFAULT_WORKER_URL }
+        prefs.edit().putString(KEY_WORKER_BASE_URL, normalized).apply()
+        _workerBaseUrl.value = normalized
+    }
+
     companion object {
+        const val DEFAULT_WORKER_URL = "https://finance.hectorzaga96.workers.dev"
         private const val PREFS_NAME = "finance_app_prefs"
         private const val KEY_USER_ID = "local_user_id"
         private const val KEY_DISPLAY_NAME = "local_display_name"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_ACCENT_HEX = "accent_hex"
         private const val KEY_ACTIVE_WORKSPACE_ID = "active_workspace_id"
+        private const val KEY_WORKER_BASE_URL = "worker_base_url"
     }
 }

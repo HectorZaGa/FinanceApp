@@ -1,0 +1,13 @@
+name = "finance"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+preview_urls = false
+
+[durable_objects]
+bindings = [
+  { name = "WORKSPACES", class_name = "WorkspaceHub" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkspaceHub"]

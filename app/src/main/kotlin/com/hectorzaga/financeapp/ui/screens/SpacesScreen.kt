@@ -1,5 +1,10 @@
 package com.hectorzaga.financeapp.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,19 +26,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -47,12 +60,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.hectorzaga.financeapp.domain.model.InviteLinkResult
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
 import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.QrCodeUtils
 import com.hectorzaga.financeapp.ui.components.SectionLabel
 import com.hectorzaga.financeapp.ui.components.StatusPill
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
@@ -66,12 +84,21 @@ fun SpacesScreen(
     onUpdateMemberRole: (String, WorkspaceRole) -> Unit,
     onRemoveMember: (String) -> Unit,
     onSwitchActiveActor: (String) -> Unit,
+    onCreateRemoteInvite: (WorkspaceRole) -> Unit,
+    onDismissInviteLink: () -> Unit,
+    onResolveRemoteInvite: (String) -> Unit,
+    onSyncActiveWorkspace: () -> Unit,
+    onEmitMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val activeWorkspace = uiState.activeWorkspace ?: return
     val activeMember = uiState.activeMember
     val isAdmin = activeMember?.role?.canManageWorkspace == true
+
     var showAddMemberDialog by remember { mutableStateOf(false) }
+    var showCreateInviteDialog by remember { mutableStateOf(false) }
+    var showJoinDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -132,31 +159,27 @@ fun SpacesScreen(
 
                 if (isAdmin) {
                     Spacer(modifier = Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    OutlinedButton(
+                        onClick = { showAddMemberDialog = true },
+                        shape = FinanceTheme.inputShape,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Button(
-                            onClick = { showAddMemberDialog = true },
-                            shape = FinanceTheme.inputShape,
-                            colors = FinanceTheme.filledButtonColors(),
-                            border = FinanceTheme.filledButtonBorder(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PersonAdd,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Agregar miembro")
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.PersonAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Agregar miembro local (pruebas)")
                     }
                 }
             }
         }
 
+        // Vinculación remota entre Androids vía Cloudflare Worker
         item {
+            SectionLabel(text = "VINCULACIÓN REMOTA (CLOUDFLARE WORKER)")
+            Spacer(modifier = Modifier.height(6.dp))
             FinanceCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -178,15 +201,74 @@ fun SpacesScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Vinculación remota entre Androids",
+                            text = if (activeWorkspace.inviteCode != null) {
+                                "Sala vinculada: ${activeWorkspace.inviteCode}"
+                            } else {
+                                "Conectar con otros teléfonos Android"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             color = FinanceTheme.colors.textPrimary
                         )
                         Text(
-                            text = "En Fase 6 se activará el enlace corto + QR vía Cloudflare Worker para unir dispositivos y sincronizar aprobaciones.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = uiState.workerBaseUrl,
+                            style = MaterialTheme.typography.labelMedium,
                             color = FinanceTheme.colors.textMuted
                         )
+                    }
+                    if (uiState.isSyncBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = FinanceTheme.colors.accentContent
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isAdmin) {
+                        Button(
+                            onClick = { showCreateInviteDialog = true },
+                            enabled = !uiState.isSyncBusy,
+                            colors = FinanceTheme.filledButtonColors(),
+                            border = FinanceTheme.filledButtonBorder(),
+                            shape = FinanceTheme.inputShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Invitar QR")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showJoinDialog = true },
+                        enabled = !uiState.isSyncBusy,
+                        shape = FinanceTheme.inputShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Unirse")
+                    }
+                }
+
+                if (activeWorkspace.inviteCode != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onSyncActiveWorkspace,
+                        enabled = !uiState.isSyncBusy,
+                        colors = FinanceTheme.filledButtonColors(),
+                        border = FinanceTheme.filledButtonBorder(),
+                        shape = FinanceTheme.inputShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Sincronizar ahora")
                     }
                 }
             }
@@ -225,8 +307,9 @@ fun SpacesScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = FinanceTheme.colors.textPrimary
                         )
+                        val remoteTag = ws.inviteCode?.let { " · Sala $it" } ?: ""
                         Text(
-                            text = "${ws.currency.symbol} · ${ws.currency.name}",
+                            text = "${ws.currency.symbol} · ${ws.currency.name}$remoteTag",
                             style = MaterialTheme.typography.bodyMedium,
                             color = FinanceTheme.colors.textMuted
                         )
@@ -255,6 +338,276 @@ fun SpacesScreen(
             }
         )
     }
+
+    if (showCreateInviteDialog) {
+        CreateRemoteInviteDialog(
+            onDismiss = { showCreateInviteDialog = false },
+            onConfirm = { role ->
+                showCreateInviteDialog = false
+                onCreateRemoteInvite(role)
+            }
+        )
+    }
+
+    if (showJoinDialog) {
+        JoinRemoteWorkspaceDialog(
+            onDismiss = { showJoinDialog = false },
+            onScanQr = {
+                showJoinDialog = false
+                QrCodeUtils.launchQrScanner(
+                    context = context,
+                    onScanned = { raw -> onResolveRemoteInvite(raw) },
+                    onError = { err -> onEmitMessage(err) }
+                )
+            },
+            onSubmitCode = { code ->
+                showJoinDialog = false
+                onResolveRemoteInvite(code)
+            }
+        )
+    }
+
+    uiState.activeInviteLink?.let { invite ->
+        ShareInviteSheet(
+            invite = invite,
+            workspaceName = activeWorkspace.name,
+            onDismiss = onDismissInviteLink,
+            onCopy = { text ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Enlace FinanceApp", text))
+                onEmitMessage("Enlace copiado al portapapeles")
+            },
+            onShare = { text ->
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Únete a ${activeWorkspace.name} en FinanceApp")
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        "Únete a mi espacio financiero \"${activeWorkspace.name}\" en FinanceApp:\n$text\nCódigo: ${invite.code}"
+                    )
+                }
+                context.startActivity(Intent.createChooser(intent, "Compartir invitación"))
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShareInviteSheet(
+    invite: InviteLinkResult,
+    workspaceName: String,
+    onDismiss: () -> Unit,
+    onCopy: (String) -> Unit,
+    onShare: (String) -> Unit
+) {
+    val qrBitmap = remember(invite.joinUrl) { QrCodeUtils.generateQrBitmap(invite.joinUrl, 512) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = FinanceTheme.colors.surfaceCard
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Invitación remota lista",
+                style = MaterialTheme.typography.titleLarge,
+                color = FinanceTheme.colors.textPrimary
+            )
+            Text(
+                text = "Escanea este QR o comparte el enlace para unirse a \"$workspaceName\" como ${roleShortLabel(invite.assignedRole)}.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = FinanceTheme.colors.textMuted,
+                textAlign = TextAlign.Center
+            )
+
+            if (qrBitmap != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White)
+                        .padding(14.dp)
+                ) {
+                    Image(
+                        bitmap = qrBitmap,
+                        contentDescription = "Código QR de invitación",
+                        modifier = Modifier.size(210.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(FinanceTheme.colors.surfaceElevated)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = invite.code,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = invite.joinUrl,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FinanceTheme.colors.accentContent,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onCopy(invite.joinUrl) },
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copiar")
+                }
+                Button(
+                    onClick = { onShare(invite.joinUrl) },
+                    colors = FinanceTheme.filledButtonColors(),
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Compartir")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun CreateRemoteInviteDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (WorkspaceRole) -> Unit
+) {
+    var selectedRole by remember { mutableStateOf(WorkspaceRole.EDITOR) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FinanceTheme.colors.surfaceCard,
+        title = {
+            Text(
+                text = "Generar enlace remoto",
+                style = MaterialTheme.typography.titleLarge,
+                color = FinanceTheme.colors.textPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Elige el rol que recibirá quien se una con este enlace o QR (válido por 7 días):",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedRole == WorkspaceRole.EDITOR,
+                        onClick = { selectedRole = WorkspaceRole.EDITOR },
+                        label = { Text("Editor") }
+                    )
+                    FilterChip(
+                        selected = selectedRole == WorkspaceRole.VIEWER,
+                        onClick = { selectedRole = WorkspaceRole.VIEWER },
+                        label = { Text("Lector") }
+                    )
+                }
+                Text(
+                    text = if (selectedRole == WorkspaceRole.EDITOR) {
+                        "Editor: puede registrar movimientos/pagos sujetos a tu aprobación."
+                    } else {
+                        "Lector: solo puede consultar el espacio y sus estadísticas."
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selectedRole) },
+                colors = FinanceTheme.filledButtonColors(),
+                shape = FinanceTheme.inputShape
+            ) { Text("Crear enlace y QR") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) { Text("Cancelar") }
+        }
+    )
+}
+
+@Composable
+private fun JoinRemoteWorkspaceDialog(
+    onDismiss: () -> Unit,
+    onScanQr: () -> Unit,
+    onSubmitCode: (String) -> Unit
+) {
+    var codeOrUrl by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FinanceTheme.colors.surfaceCard,
+        title = {
+            Text(
+                text = "Unirse a espacio compartido",
+                style = MaterialTheme.typography.titleLarge,
+                color = FinanceTheme.colors.textPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(
+                    onClick = onScanQr,
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Escanear código QR")
+                }
+                OutlinedTextField(
+                    value = codeOrUrl,
+                    onValueChange = { codeOrUrl = it },
+                    label = { Text("O pega código / enlace") },
+                    placeholder = { Text("Ej. A1B2C3D4") },
+                    singleLine = true,
+                    shape = FinanceTheme.inputShape,
+                    colors = FinanceTheme.outlinedTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmitCode(codeOrUrl) },
+                enabled = codeOrUrl.trim().length >= 4,
+                colors = FinanceTheme.filledButtonColors(),
+                shape = FinanceTheme.inputShape
+            ) { Text("Buscar") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) { Text("Cancelar") }
+        }
+    )
 }
 
 @Composable
@@ -426,17 +779,10 @@ private fun AddMemberDialog(
                 enabled = name.trim().isNotEmpty(),
                 colors = FinanceTheme.filledButtonColors(),
                 shape = FinanceTheme.inputShape
-            ) {
-                Text("Agregar")
-            }
+            ) { Text("Agregar") }
         },
         dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = FinanceTheme.inputShape
-            ) {
-                Text("Cancelar")
-            }
+            OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) { Text("Cancelar") }
         }
     )
 }

@@ -25,6 +25,9 @@ interface FinanceDao {
     @Query("SELECT * FROM workspaces ORDER BY createdAtMillis ASC LIMIT 1")
     suspend fun getFirstWorkspace(): WorkspaceEntity?
 
+    @Query("SELECT * FROM workspaces WHERE id = :workspaceId LIMIT 1")
+    suspend fun getWorkspaceById(workspaceId: String): WorkspaceEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWorkspace(workspace: WorkspaceEntity)
 
@@ -33,6 +36,9 @@ interface FinanceDao {
 
     @Query("UPDATE workspaces SET isShared = :isShared, updatedAtMillis = :updatedAt WHERE id = :workspaceId")
     suspend fun updateWorkspaceSharedFlag(workspaceId: String, isShared: Boolean, updatedAt: Long)
+
+    @Query("UPDATE workspaces SET isShared = 1, inviteCode = :inviteCode, updatedAtMillis = :updatedAt WHERE id = :workspaceId")
+    suspend fun updateWorkspaceInviteCode(workspaceId: String, inviteCode: String, updatedAt: Long)
 
     // Members
     @Query("SELECT * FROM workspace_members WHERE workspaceId = :workspaceId ORDER BY joinedAtMillis ASC")
@@ -308,4 +314,47 @@ interface FinanceDao {
 
     @Query("DELETE FROM occurrence_payments WHERE id = :paymentId")
     suspend fun deleteOccurrencePayment(paymentId: String)
+
+    // Snapshot / Sync queries
+    @Query("SELECT * FROM workspace_members WHERE workspaceId = :workspaceId")
+    suspend fun getMembersOnce(workspaceId: String): List<WorkspaceMemberEntity>
+
+    @Query("SELECT * FROM categories WHERE workspaceId = :workspaceId")
+    suspend fun getCategoriesOnce(workspaceId: String): List<CategoryEntity>
+
+    @Query("SELECT * FROM payment_methods WHERE workspaceId = :workspaceId")
+    suspend fun getPaymentMethodsOnce(workspaceId: String): List<PaymentMethodEntity>
+
+    @Query("SELECT * FROM transactions WHERE workspaceId = :workspaceId")
+    suspend fun getTransactionsOnce(workspaceId: String): List<TransactionEntity>
+
+    @Query("SELECT * FROM recurring_templates WHERE workspaceId = :workspaceId")
+    suspend fun getRecurringTemplatesOnce(workspaceId: String): List<RecurringTemplateEntity>
+
+    @Query("SELECT * FROM recurring_occurrences WHERE workspaceId = :workspaceId")
+    suspend fun getRecurringOccurrencesOnce(workspaceId: String): List<RecurringOccurrenceEntity>
+
+    @Query("SELECT * FROM occurrence_payments WHERE workspaceId = :workspaceId")
+    suspend fun getOccurrencePaymentsOnce(workspaceId: String): List<OccurrencePaymentEntity>
+
+    @Query("SELECT * FROM activity_logs WHERE workspaceId = :workspaceId ORDER BY createdAtMillis DESC LIMIT 100")
+    suspend fun getActivityLogsOnce(workspaceId: String): List<ActivityLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMembers(members: List<WorkspaceMemberEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTransactions(transactions: List<TransactionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecurringTemplates(templates: List<RecurringTemplateEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRecurringOccurrencesReplace(occurrences: List<RecurringOccurrenceEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOccurrencePayments(payments: List<OccurrencePaymentEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertActivityLogs(logs: List<ActivityLogEntity>)
 }

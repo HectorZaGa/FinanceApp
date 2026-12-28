@@ -3,6 +3,7 @@ package com.hectorzaga.financeapp
 import android.app.Application
 import com.hectorzaga.financeapp.data.local.FinanceDatabase
 import com.hectorzaga.financeapp.data.preferences.LocalPreferencesStore
+import com.hectorzaga.financeapp.data.remote.WorkerSyncClient
 import com.hectorzaga.financeapp.data.repository.LocalFinanceRepository
 import com.hectorzaga.financeapp.domain.repository.FinanceRepository
 
@@ -17,10 +18,14 @@ class FinanceApplication : Application() {
     lateinit var repository: FinanceRepository
         private set
 
+    lateinit var syncClient: WorkerSyncClient
+        private set
+
     override fun onCreate() {
         super.onCreate()
         database = FinanceDatabase.getInstance(this)
         preferences = LocalPreferencesStore(this)
         repository = LocalFinanceRepository(database)
+        syncClient = WorkerSyncClient()
     }
 }

@@ -13,6 +13,7 @@ import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.Workspace
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.domain.model.WorkspaceSnapshot
 import kotlinx.coroutines.flow.Flow
 
 interface FinanceRepository {
@@ -244,4 +245,22 @@ interface FinanceRepository {
         actorId: String,
         actorName: String
     )
+
+    // Respaldo y sincronización remota
+    suspend fun exportWorkspaceSnapshot(workspaceId: String): WorkspaceSnapshot?
+
+    suspend fun linkWorkspaceInviteCode(
+        workspaceId: String,
+        inviteCode: String,
+        actorId: String,
+        actorName: String
+    )
+
+    suspend fun importOrMergeWorkspaceSnapshot(
+        snapshot: WorkspaceSnapshot,
+        localUserId: String,
+        localDisplayName: String,
+        assignedRoleIfJoining: WorkspaceRole? = null,
+        remoteInviteCode: String? = null
+    ): Workspace
 }

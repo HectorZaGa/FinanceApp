@@ -26,6 +26,7 @@ import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.Workspace
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.domain.model.WorkspaceSnapshot
 import com.hectorzaga.financeapp.domain.repository.FinanceRepository
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
 import com.hectorzaga.financeapp.domain.rules.RecurringScheduler
@@ -1030,6 +1031,245 @@ class LocalFinanceRepository(
                 )
             )
         }
+    }
+
+    override suspend fun exportWorkspaceSnapshot(workspaceId: String): WorkspaceSnapshot? {
+        val ws = dao.getWorkspaceById(workspaceId) ?: return null
+        return WorkspaceSnapshot(
+            version = 1,
+            exportedAtMillis = System.currentTimeMillis(),
+            workspace = ws.toDomain(),
+            members = dao.getMembersOnce(workspaceId).map { it.toDomain() },
+            categories = dao.getCategoriesOnce(workspaceId).map { it.toDomain() },
+            paymentMethods = dao.getPaymentMethodsOnce(workspaceId).map { it.toDomain() },
+            transactions = dao.getTransactionsOnce(workspaceId).map { it.toDomain() },
+            recurringTemplates = dao.getRecurringTemplatesOnce(workspaceId).map { it.toDomain() },
+            recurringOccurrences = dao.getRecurringOccurrencesOnce(workspaceId).map { it.toDomain() },
+            occurrencePayments = dao.getOccurrencePaymentsOnce(workspaceId).map { it.toDomain() },
+            activityLogs = dao.getActivityLogsOnce(workspaceId).map { it.toDomain() }
+        )
+    }
+
+    override suspend fun linkWorkspaceInviteCode(
+        workspaceId: String,
+        inviteCode: String,
+        actorId: String,
+        actorName: String
+    ) {
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            dao.updateWorkspaceInviteCode(workspaceId, inviteCode, now)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "workspace",
+                    entityId = workspaceId,
+                    action = "linked_remote",
+                    summary = "Generó enlace remoto de invitación ($inviteCode)",
+                    createdAtMillis = now
+                )
+            )
+        }
+    }
+
+    override suspend fun importOrMergeWorkspaceSnapshot(
+        snapshot: WorkspaceSnapshot,
+        localUserId: String,
+        localDisplayName: String,
+        assignedRoleIfJoining: WorkspaceRole?,
+        remoteInviteCode: String?
+    ): Workspace {
+        val now = System.currentTimeMillis()
+        val ws = snapshot.workspace.copy(
+            isShared = snapshot.workspace.isShared || remoteInviteCode != null || snapshot.members.size > 1,
+            inviteCode = remoteInviteCode ?: snapshot.workspace.inviteCode
+        )
+
+        database.withTransaction {
+            dao.insertWorkspace(
+                WorkspaceEntity(
+                    id = ws.id,
+                    name = ws.name,
+                    currencyCode = ws.currency.name,
+                    isShared = ws.isShared,
+                    inviteCode = ws.inviteCode,
+                    createdBy = ws.createdBy,
+                    createdAtMillis = ws.createdAtMillis,
+                    updatedAtMillis = maxOf(ws.updatedAtMillis, now)
+                )
+            )
+
+            val mergedMembers = snapshot.members.toMutableList()
+            if (mergedMembers.none { it.userId == localUserId }) {
+                mergedMembers += WorkspaceMember(
+                    workspaceId = ws.id,
+                    userId = localUserId,
+                    displayName = localDisplayName,
+                    role = assignedRoleIfJoining ?: WorkspaceRole.ADMIN,
+                    joinedAtMillis = now
+                )
+            }
+            dao.insertMembers(
+                mergedMembers.map { m ->
+                    WorkspaceMemberEntity(
+                        workspaceId = ws.id,
+                        userId = m.userId,
+                        displayName = m.displayName,
+                        role = m.role.name,
+                        joinedAtMillis = m.joinedAtMillis
+                    )
+                }
+            )
+
+            if (snapshot.categories.isNotEmpty()) {
+                dao.insertCategories(
+                    snapshot.categories.map { c ->
+                        CategoryEntity(
+                            id = c.id,
+                            workspaceId = ws.id,
+                            name = c.name,
+                            description = c.description,
+                            iconKey = c.iconKey,
+                            colorHex = c.colorHex,
+                            type = c.type.name,
+                            isActive = c.isActive
+                        )
+                    }
+                )
+            }
+
+            if (snapshot.paymentMethods.isNotEmpty()) {
+                dao.insertPaymentMethods(
+                    snapshot.paymentMethods.map { pm ->
+                        PaymentMethodEntity(
+                            id = pm.id,
+                            workspaceId = ws.id,
+                            name = pm.name,
+                            iconKey = pm.iconKey,
+                            isActive = pm.isActive
+                        )
+                    }
+                )
+            }
+
+            if (snapshot.recurringTemplates.isNotEmpty()) {
+                dao.insertRecurringTemplates(
+                    snapshot.recurringTemplates.map { t ->
+                        RecurringTemplateEntity(
+                            id = t.id,
+                            workspaceId = ws.id,
+                            type = t.type.name,
+                            name = t.name,
+                            description = t.description,
+                            expectedAmountCents = t.expectedAmountCents,
+                            categoryId = t.categoryId,
+                            frequency = t.frequency.name,
+                            customIntervalDays = t.customIntervalDays,
+                            startDateEpochDay = t.startDateEpochDay,
+                            endDateEpochDay = t.endDateEpochDay,
+                            dueDayOfMonth = t.dueDayOfMonth,
+                            responsibleUserId = t.responsibleUserId,
+                            isActive = t.isActive,
+                            notes = t.notes,
+                            createdBy = t.createdBy,
+                            createdAtMillis = t.createdAtMillis,
+                            updatedAtMillis = t.updatedAtMillis
+                        )
+                    }
+                )
+            }
+
+            if (snapshot.recurringOccurrences.isNotEmpty()) {
+                dao.insertRecurringOccurrencesReplace(
+                    snapshot.recurringOccurrences.map { o ->
+                        RecurringOccurrenceEntity(
+                            id = o.id,
+                            workspaceId = ws.id,
+                            templateId = o.templateId,
+                            periodKey = o.periodKey,
+                            titleSnapshot = o.titleSnapshot,
+                            expectedAmountCents = o.expectedAmountCents,
+                            paidAmountCents = o.paidAmountCents,
+                            dueDateEpochDay = o.dueDateEpochDay,
+                            categoryId = o.categoryId,
+                            responsibleUserId = o.responsibleUserId,
+                            status = o.status.name,
+                            createdAtMillis = o.createdAtMillis,
+                            updatedAtMillis = o.updatedAtMillis
+                        )
+                    }
+                )
+            }
+
+            if (snapshot.transactions.isNotEmpty()) {
+                dao.insertTransactions(
+                    snapshot.transactions.map { tx ->
+                        TransactionEntity(
+                            id = tx.id,
+                            workspaceId = ws.id,
+                            type = tx.type.name,
+                            description = tx.description,
+                            amountCents = tx.amountCents,
+                            occurredOnEpochDay = tx.occurredOnEpochDay,
+                            categoryId = tx.categoryId,
+                            paymentMethodId = tx.paymentMethodId,
+                            notes = tx.notes,
+                            recurringOccurrenceId = tx.recurringOccurrenceId,
+                            createdBy = tx.createdBy,
+                            createdByName = tx.createdByName,
+                            approvalStatus = tx.approvalStatus.name,
+                            reviewedBy = tx.reviewedBy,
+                            reviewedAtMillis = tx.reviewedAtMillis,
+                            rejectionReason = tx.rejectionReason,
+                            createdAtMillis = tx.createdAtMillis,
+                            updatedAtMillis = tx.updatedAtMillis
+                        )
+                    }
+                )
+            }
+
+            if (snapshot.occurrencePayments.isNotEmpty()) {
+                dao.insertOccurrencePayments(
+                    snapshot.occurrencePayments.map { p ->
+                        OccurrencePaymentEntity(
+                            id = p.id,
+                            workspaceId = ws.id,
+                            occurrenceId = p.occurrenceId,
+                            transactionId = p.transactionId,
+                            amountCents = p.amountCents,
+                            paidOnEpochDay = p.paidOnEpochDay,
+                            paymentMethodId = p.paymentMethodId,
+                            notes = p.notes,
+                            createdBy = p.createdBy,
+                            approvalStatus = p.approvalStatus.name,
+                            createdAtMillis = p.createdAtMillis
+                        )
+                    }
+                )
+            }
+
+            if (snapshot.activityLogs.isNotEmpty()) {
+                dao.insertActivityLogs(
+                    snapshot.activityLogs.map { l ->
+                        ActivityLogEntity(
+                            id = l.id,
+                            workspaceId = ws.id,
+                            actorId = l.actorId,
+                            actorName = l.actorName,
+                            entityType = l.entityType,
+                            entityId = l.entityId,
+                            action = l.action,
+                            summary = l.summary,
+                            createdAtMillis = l.createdAtMillis
+                        )
+                    }
+                )
+            }
+        }
+        return ws
     }
 
     private suspend fun recalculateOccurrenceTotals(occurrenceId: String, now: Long) {

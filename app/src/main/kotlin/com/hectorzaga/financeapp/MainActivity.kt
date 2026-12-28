@@ -1,5 +1,6 @@
 package com.hectorzaga.financeapp
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -65,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hectorzaga.financeapp.data.remote.WorkerSyncClient
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
 import com.hectorzaga.financeapp.domain.model.ThemeMode
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
@@ -100,17 +102,26 @@ private data class DirectTabJump(val fromPage: Int, val toPage: Int)
 
 class MainActivity : ComponentActivity() {
 
+    private var pendingDeepLinkCode by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        consumeInviteIntent(intent)
 
         val app = application as FinanceApplication
 
         setContent {
             val viewModel: FinanceAppViewModel = viewModel(
-                factory = FinanceAppViewModel.factory(app.repository, app.preferences)
+                factory = FinanceAppViewModel.factory(app.repository, app.preferences, app.syncClient)
             )
             val uiState by viewModel.uiState.collectAsState()
+
+            LaunchedEffect(pendingDeepLinkCode) {
+                val code = pendingDeepLinkCode ?: return@LaunchedEffect
+                pendingDeepLinkCode = null
+                viewModel.resolveRemoteInvite(code)
+            }
 
             val systemDark = isSystemInDarkTheme()
             val (darkTheme, pureBlack) = when (uiState.themePreferences.themeMode) {
@@ -130,6 +141,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeInviteIntent(intent)
+    }
+
+    private fun consumeInviteIntent(intent: Intent?) {
+        val dataString = intent?.dataString ?: return
+        val extracted = WorkerSyncClient.extractInviteCode(dataString) ?: return
+        pendingDeepLinkCode = extracted
     }
 }
 
@@ -181,6 +204,11 @@ private fun FinanceAppRoot(
                         onUpdatePaymentMethod = viewModel::updatePaymentMethod,
                         onTogglePaymentMethodActive = viewModel::togglePaymentMethodActive,
                         onDeletePaymentMethodIfUnused = viewModel::deletePaymentMethodIfUnused,
+                        onSaveWorkerUrl = viewModel::updateWorkerBaseUrl,
+                        onTestWorkerConnection = viewModel::testWorkerConnection,
+                        onExportBackup = viewModel::exportActiveWorkspaceBackup,
+                        onImportBackupJson = viewModel::importWorkspaceBackupJson,
+                        onEmitMessage = viewModel::emitMessage,
                         modifier = Modifier.padding(padding)
                     )
                 }
@@ -304,7 +332,12 @@ private fun FinanceAppRoot(
                                 onAddMember = viewModel::addMember,
                                 onUpdateMemberRole = viewModel::updateMemberRole,
                                 onRemoveMember = viewModel::removeMember,
-                                onSwitchActiveActor = viewModel::switchActiveActor
+                                onSwitchActiveActor = viewModel::switchActiveActor,
+                                onCreateRemoteInvite = viewModel::createRemoteInvite,
+                                onDismissInviteLink = viewModel::dismissInviteLink,
+                                onResolveRemoteInvite = viewModel::resolveRemoteInvite,
+                                onSyncActiveWorkspace = viewModel::syncActiveWorkspace,
+                                onEmitMessage = viewModel::emitMessage
                             )
                         }
                     }
@@ -390,6 +423,60 @@ private fun FinanceAppRoot(
             onConfirm = { name, currency, isShared ->
                 viewModel.createWorkspace(name, currency, isShared)
                 showCreateWorkspaceDialog = false
+            }
+        )
+    }
+
+    uiState.pendingInvitePreview?.let { preview ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPendingInvite,
+            containerColor = FinanceTheme.colors.surfaceCard,
+            title = {
+                Text(
+                    text = "Unirse a \"${preview.workspaceName}\"",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Invitado por: ${preview.hostDisplayName}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    Text(
+                        text = "Moneda fija: ${preview.currency.displayName}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                    Text(
+                        text = "Rol asignado: ${if (preview.assignedRole == WorkspaceRole.EDITOR) "Editor (requiere aprobación de Admin)" else "Lector (solo consulta)"}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FinanceTheme.colors.accentContent
+                    )
+                    Text(
+                        text = "Código de sala: ${preview.code}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.confirmJoinPendingInvite()
+                        selectedTabIndex = MainTab.DASHBOARD.ordinal
+                    },
+                    colors = FinanceTheme.filledButtonColors(),
+                    shape = FinanceTheme.inputShape
+                ) { Text("Unirme al espacio") }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = viewModel::dismissPendingInvite,
+                    shape = FinanceTheme.inputShape
+                ) { Text("Cancelar") }
             }
         )
     }

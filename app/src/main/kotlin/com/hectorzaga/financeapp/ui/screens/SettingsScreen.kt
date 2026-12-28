@@ -1,6 +1,9 @@
 package com.hectorzaga.financeapp.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,9 +30,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -50,8 +56,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.hectorzaga.financeapp.domain.model.Category
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
 import com.hectorzaga.financeapp.domain.model.ThemeMode
@@ -62,6 +70,7 @@ import com.hectorzaga.financeapp.ui.components.FinanceCard
 import com.hectorzaga.financeapp.ui.components.SectionLabel
 import com.hectorzaga.financeapp.ui.components.StatusPill
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+import java.io.File
 
 private enum class SettingsSection {
     ROOT,
@@ -83,6 +92,11 @@ fun SettingsScreen(
     onUpdatePaymentMethod: (id: String, name: String, iconKey: String) -> Unit,
     onTogglePaymentMethodActive: (id: String, isActive: Boolean) -> Unit,
     onDeletePaymentMethodIfUnused: (id: String) -> Unit,
+    onSaveWorkerUrl: (String) -> Unit,
+    onTestWorkerConnection: () -> Unit,
+    onExportBackup: ((String, String) -> Unit) -> Unit,
+    onImportBackupJson: (String) -> Unit,
+    onEmitMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(SettingsSection.ROOT) }
@@ -100,6 +114,11 @@ fun SettingsScreen(
             onSaveProfileName = onSaveProfileName,
             onOpenCategories = { activeSection = SettingsSection.CATEGORIES },
             onOpenPaymentMethods = { activeSection = SettingsSection.PAYMENT_METHODS },
+            onSaveWorkerUrl = onSaveWorkerUrl,
+            onTestWorkerConnection = onTestWorkerConnection,
+            onExportBackup = onExportBackup,
+            onImportBackupJson = onImportBackupJson,
+            onEmitMessage = onEmitMessage,
             modifier = modifier
         )
 
@@ -135,10 +154,36 @@ private fun SettingsRootView(
     onSaveProfileName: (String) -> Unit,
     onOpenCategories: () -> Unit,
     onOpenPaymentMethods: () -> Unit,
+    onSaveWorkerUrl: (String) -> Unit,
+    onTestWorkerConnection: () -> Unit,
+    onExportBackup: ((String, String) -> Unit) -> Unit,
+    onImportBackupJson: (String) -> Unit,
+    onEmitMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var nameInput by remember(uiState.localProfile.displayName) {
         mutableStateOf(uiState.localProfile.displayName)
+    }
+    var workerUrlInput by remember(uiState.workerBaseUrl) {
+        mutableStateOf(uiState.workerBaseUrl)
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.onSuccess { text ->
+            if (!text.isNullOrBlank()) {
+                onImportBackupJson(text)
+            } else {
+                onEmitMessage("El archivo seleccionado está vacío.")
+            }
+        }.onFailure { err ->
+            onEmitMessage("No se pudo leer el archivo: ${err.message}")
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -230,6 +275,116 @@ private fun SettingsRootView(
                         shape = FinanceTheme.inputShape
                     ) {
                         Text("Guardar nombre")
+                    }
+                }
+            }
+
+            item {
+                SectionLabel(text = "SERVIDOR REMOTO (CLOUDFLARE WORKER)")
+                Spacer(modifier = Modifier.height(6.dp))
+                FinanceCard {
+                    Text(
+                        text = "URL del Worker de vinculación",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = workerUrlInput,
+                        onValueChange = { workerUrlInput = it },
+                        singleLine = true,
+                        shape = FinanceTheme.inputShape,
+                        colors = FinanceTheme.outlinedTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = { onSaveWorkerUrl(workerUrlInput) },
+                            enabled = workerUrlInput.trim().isNotEmpty() && workerUrlInput.trim() != uiState.workerBaseUrl,
+                            colors = FinanceTheme.filledButtonColors(),
+                            shape = FinanceTheme.inputShape,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Guardar URL") }
+                        OutlinedButton(
+                            onClick = onTestWorkerConnection,
+                            enabled = !uiState.isSyncBusy,
+                            shape = FinanceTheme.inputShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Probar")
+                        }
+                    }
+                }
+            }
+
+            item {
+                SectionLabel(text = "RESPALDO LOCAL (JSON)")
+                Spacer(modifier = Modifier.height(6.dp))
+                FinanceCard {
+                    Text(
+                        text = "Copia de seguridad del espacio activo",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Exporta tus movimientos, categorías y gastos fijos en un archivo .json o restaura uno previo.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                onExportBackup { wsName, jsonText ->
+                                    runCatching {
+                                        val safeName = wsName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24)
+                                        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                        val file = File(dir, "FinanceApp_Backup_$safeName.json")
+                                        file.writeText(jsonText, Charsets.UTF_8)
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file
+                                        )
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/json"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            putExtra(Intent.EXTRA_SUBJECT, "Respaldo FinanceApp - $wsName")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "Guardar respaldo JSON"))
+                                    }.onFailure { err ->
+                                        onEmitMessage("Error al exportar respaldo: ${err.message}")
+                                    }
+                                }
+                            },
+                            colors = FinanceTheme.filledButtonColors(),
+                            shape = FinanceTheme.inputShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Exportar")
+                        }
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            shape = FinanceTheme.inputShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Importar")
+                        }
                     }
                 }
             }
