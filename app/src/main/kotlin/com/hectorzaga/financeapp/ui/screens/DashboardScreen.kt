@@ -56,8 +56,10 @@ import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.rules.FinanceAnalytics
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
 import com.hectorzaga.financeapp.ui.components.ActiveMonthNavigator
+import com.hectorzaga.financeapp.ui.components.CategoryFilterDropdown
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.MemberFilterDropdown
 import com.hectorzaga.financeapp.ui.components.MonthYearPickerDialog
 import com.hectorzaga.financeapp.ui.components.SectionLabel
 import com.hectorzaga.financeapp.ui.components.StatusPill
@@ -245,32 +247,36 @@ fun DashboardScreen(
                 }
 
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DashboardCategoryFilter(
+                    CategoryFilterDropdown(
                         categories = uiState.categories,
-                        selectedId = filterCategoryId,
-                        onSelect = { filterCategoryId = it }
+                        selectedCategoryId = filterCategoryId,
+                        onSelect = { filterCategoryId = it },
+                        modifier = Modifier.weight(1f)
                     )
                     if (uiState.members.size > 1) {
-                        DashboardAuthorFilter(
+                        MemberFilterDropdown(
                             members = uiState.members,
-                            selectedId = filterAuthorId,
-                            onSelect = { filterAuthorId = it }
+                            selectedAuthorId = filterAuthorId,
+                            onSelect = { filterAuthorId = it },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                     if (filterAuthorId != null || filterCategoryId != null) {
-                        FilterChip(
-                            selected = false,
+                        TextButton(
                             onClick = {
                                 filterAuthorId = null
                                 filterCategoryId = null
-                            },
-                            label = { Text("Limpiar filtros") }
-                        )
+                            }
+                        ) {
+                            Text(
+                                text = "Limpiar",
+                                color = FinanceTheme.colors.accentContent
+                            )
+                        }
                     }
                 }
             }
@@ -762,53 +768,5 @@ private fun HorizontalMetricBar(
                 .height(6.dp)
                 .clip(RoundedCornerShape(999.dp))
         )
-    }
-}
-
-@Composable
-private fun DashboardCategoryFilter(
-    categories: List<com.hectorzaga.financeapp.domain.model.Category>,
-    selectedId: String?,
-    onSelect: (String?) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val selectedName = categories.firstOrNull { it.id == selectedId }?.name
-    Box {
-        FilterChip(
-            selected = selectedId != null,
-            onClick = { expanded = true },
-            leadingIcon = { Icon(Icons.Rounded.FilterList, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            label = { Text(selectedName ?: "Categoría") }
-        )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text("Todas") }, onClick = { expanded = false; onSelect(null) })
-            categories.forEach { cat ->
-                DropdownMenuItem(text = { Text(cat.name) }, onClick = { expanded = false; onSelect(cat.id) })
-            }
-        }
-    }
-}
-
-@Composable
-private fun DashboardAuthorFilter(
-    members: List<com.hectorzaga.financeapp.domain.model.WorkspaceMember>,
-    selectedId: String?,
-    onSelect: (String?) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val selectedName = members.firstOrNull { it.userId == selectedId }?.displayName
-    Box {
-        FilterChip(
-            selected = selectedId != null,
-            onClick = { expanded = true },
-            leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            label = { Text(selectedName ?: "Usuario") }
-        )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text("Todos") }, onClick = { expanded = false; onSelect(null) })
-            members.forEach { m ->
-                DropdownMenuItem(text = { Text(m.displayName) }, onClick = { expanded = false; onSelect(m.userId) })
-            }
-        }
     }
 }

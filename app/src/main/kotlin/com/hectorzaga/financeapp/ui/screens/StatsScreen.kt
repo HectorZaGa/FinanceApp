@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -57,8 +58,10 @@ import com.hectorzaga.financeapp.domain.rules.CsvExporter
 import com.hectorzaga.financeapp.domain.rules.FinanceAnalytics
 import com.hectorzaga.financeapp.domain.rules.StatsPeriodType
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.components.ActiveMonthNavigator
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.MonthYearPickerDialog
 import com.hectorzaga.financeapp.ui.components.SectionLabel
 import com.hectorzaga.financeapp.ui.components.StatusPill
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
@@ -72,20 +75,34 @@ import java.util.Locale
 
 private val statsRangeFmt = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale("es", "PE"))
 private val statsShortMonthFmt = DateTimeFormatter.ofPattern("MMM yy", Locale("es", "PE"))
+private val statsFullMonthFmt = DateTimeFormatter.ofPattern("MMMM yyyy", Locale("es", "PE"))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StatsScreen(
     uiState: FinanceAppUiState,
+    onCreatePeriod: (YearMonth) -> Unit,
     onExportMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val activeWorkspace = uiState.activeWorkspace ?: return
     val currency = activeWorkspace.currency
+    val currentCalendarMonth = remember { YearMonth.now() }
+
+    val activeMonths = remember(uiState.workspacePeriods, uiState.transactions, uiState.recurringOccurrences) {
+        val set = linkedSetOf<YearMonth>()
+        uiState.workspacePeriods.forEach { set += YearMonth.of(it.year, it.month) }
+        uiState.transactions.forEach { set += YearMonth.from(LocalDate.ofEpochDay(it.occurredOnEpochDay)) }
+        uiState.recurringOccurrences.forEach { set += YearMonth.from(LocalDate.ofEpochDay(it.dueDateEpochDay)) }
+        set.filter { !it.isAfter(currentCalendarMonth) }.sorted()
+    }
+    val earliestActiveMonth = activeMonths.firstOrNull() ?: currentCalendarMonth
 
     var periodType by remember { mutableStateOf(StatsPeriodType.MONTH) }
-    var anchorMonth by remember { mutableStateOf(YearMonth.now()) }
+    var anchorMonth by remember { mutableStateOf(currentCalendarMonth) }
+    var showMonthPicker by remember { mutableStateOf(false) }
+    var periodToConfirmCreate by remember { mutableStateOf<YearMonth?>(null) }
     var customStart by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1)) }
     var customEnd by remember { mutableStateOf(LocalDate.now()) }
     var pickingStart by remember { mutableStateOf(false) }
@@ -157,16 +174,60 @@ fun StatsScreen(
                             Text(customEnd.format(statsRangeFmt), maxLines = 1)
                         }
                     }
+                } else if (periodType == StatsPeriodType.MONTH) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Período",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                            ActiveMonthNavigator(
+                                selectedMonth = anchorMonth,
+                                activeMonths = activeMonths,
+                                onSelectActiveMonth = { anchorMonth = it },
+                                onOpenPicker = { showMonthPicker = true }
+                            )
+                        }
+                        Text(
+                            text = "${range.start.format(statsRangeFmt)} — ${range.end.format(statsRangeFmt)} · ${analytics.approvedTransactionCount} movimiento(s) aprobado(s)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FinanceTheme.colors.textMuted
+                        )
+                    }
                 } else {
+                    val prevAnchor = FinanceAnalytics.shiftAnchorMonth(periodType, anchorMonth, -1L)
+                    val nextAnchor = FinanceAnalytics.shiftAnchorMonth(periodType, anchorMonth, 1L)
+                    val prevRange = FinanceAnalytics.computeDateRange(periodType, prevAnchor, customStart, customEnd)
+                    val nextRange = FinanceAnalytics.computeDateRange(periodType, nextAnchor, customStart, customEnd)
+                    val canGoPrev = activeMonths.any { ym ->
+                        !ym.atEndOfMonth().isBefore(prevRange.start) && !ym.atDay(1).isAfter(prevRange.end)
+                    }
+                    val canGoNext = !nextRange.start.isAfter(currentCalendarMonth.atEndOfMonth()) &&
+                        activeMonths.any { ym ->
+                            !ym.atEndOfMonth().isBefore(nextRange.start) && !ym.atDay(1).isAfter(nextRange.end)
+                        }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = {
-                            anchorMonth = FinanceAnalytics.shiftAnchorMonth(periodType, anchorMonth, -1L)
-                        }) {
-                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Período anterior", tint = FinanceTheme.colors.textPrimary)
+                        IconButton(
+                            onClick = { anchorMonth = prevAnchor },
+                            enabled = canGoPrev
+                        ) {
+                            Icon(
+                                Icons.Rounded.ChevronLeft,
+                                contentDescription = "Período anterior",
+                                tint = if (canGoPrev) FinanceTheme.colors.textPrimary else FinanceTheme.colors.outlineGhost
+                            )
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
@@ -180,10 +241,15 @@ fun StatsScreen(
                                 color = FinanceTheme.colors.textMuted
                             )
                         }
-                        IconButton(onClick = {
-                            anchorMonth = FinanceAnalytics.shiftAnchorMonth(periodType, anchorMonth, 1L)
-                        }) {
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Período siguiente", tint = FinanceTheme.colors.textPrimary)
+                        IconButton(
+                            onClick = { anchorMonth = nextAnchor },
+                            enabled = canGoNext
+                        ) {
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "Período siguiente",
+                                tint = if (canGoNext) FinanceTheme.colors.textPrimary else FinanceTheme.colors.outlineGhost
+                            )
                         }
                     }
                 }
@@ -529,6 +595,65 @@ fun StatsScreen(
             },
             dismissButton = { TextButton(onClick = { pickingEnd = false }) { Text("Cancelar") } }
         ) { DatePicker(state = state) }
+    }
+
+    if (showMonthPicker) {
+        val activeMonthsSet = remember(activeMonths) { activeMonths.toSet() }
+        MonthYearPickerDialog(
+            selectedMonth = anchorMonth,
+            activeMonths = activeMonthsSet,
+            onDismiss = { showMonthPicker = false },
+            onSelectMonth = { ym ->
+                showMonthPicker = false
+                if (!ym.isAfter(currentCalendarMonth)) {
+                    if (ym in activeMonthsSet) {
+                        anchorMonth = ym
+                    } else {
+                        periodToConfirmCreate = ym
+                    }
+                }
+            }
+        )
+    }
+
+    periodToConfirmCreate?.let { target ->
+        val label = target.format(statsFullMonthFmt).replaceFirstChar { it.uppercase() }
+        AlertDialog(
+            onDismissRequest = { periodToConfirmCreate = null },
+            containerColor = FinanceTheme.colors.surfaceCard,
+            title = {
+                Text(
+                    text = "Crear período anterior",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Quieres crear el período de $label para registrar movimientos o gastos de ese mes? No se pueden crear meses futuros.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onCreatePeriod(target)
+                        anchorMonth = target
+                        periodToConfirmCreate = null
+                    },
+                    colors = FinanceTheme.filledButtonColors(),
+                    border = FinanceTheme.filledButtonBorder(),
+                    shape = FinanceTheme.inputShape
+                ) { Text("Crear $label") }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { periodToConfirmCreate = null },
+                    shape = FinanceTheme.inputShape
+                ) { Text("Cancelar") }
+            }
+        )
     }
 }
 

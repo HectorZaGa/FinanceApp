@@ -312,6 +312,31 @@ class FinanceAppViewModel(
         }
     }
 
+    fun renameMember(targetUserId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val state = uiState.value
+        val ws = state.activeWorkspace ?: return
+        val actor = state.activeMember ?: return
+        val isSelf = targetUserId == state.localProfile.userId
+        if (!actor.role.canManageWorkspace && !isSelf) return
+
+        viewModelScope.launch {
+            if (isSelf) {
+                preferences.updateDisplayName(trimmed)
+            }
+            repository.updateMemberDisplayName(
+                workspaceId = ws.id,
+                targetUserId = targetUserId,
+                newDisplayName = trimmed,
+                updateAllWorkspaces = isSelf,
+                actorId = actor.userId,
+                actorName = if (isSelf) trimmed else actor.displayName
+            )
+            _messages.tryEmit("Nombre actualizado a $trimmed")
+        }
+    }
+
     fun removeMember(targetUserId: String) {
         val state = uiState.value
         val ws = state.activeWorkspace ?: return
@@ -888,7 +913,24 @@ class FinanceAppViewModel(
     }
 
     fun updateProfileName(name: String) {
-        preferences.updateDisplayName(name)
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        preferences.updateDisplayName(trimmed)
+        val state = uiState.value
+        val ws = state.activeWorkspace
+        val localUserId = state.localProfile.userId
+        if (ws != null) {
+            viewModelScope.launch {
+                repository.updateMemberDisplayName(
+                    workspaceId = ws.id,
+                    targetUserId = localUserId,
+                    newDisplayName = trimmed,
+                    updateAllWorkspaces = true,
+                    actorId = localUserId,
+                    actorName = trimmed
+                )
+            }
+        }
         _messages.tryEmit("Nombre actualizado")
     }
 

@@ -74,8 +74,12 @@ import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.components.CategoryFilterDropdown
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.FinanceDropdownMenu
+import com.hectorzaga.financeapp.ui.components.FinanceFilterButton
+import com.hectorzaga.financeapp.ui.components.MemberFilterDropdown
 import com.hectorzaga.financeapp.ui.components.StatusPill
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
 import java.time.LocalDate
@@ -164,6 +168,7 @@ fun MovementsScreen(
     val categoriesById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
     val methodsById = remember(uiState.paymentMethods) { uiState.paymentMethods.associateBy { it.id } }
     val templatesById = remember(uiState.recurringTemplates) { uiState.recurringTemplates.associateBy { it.id } }
+    val membersById = remember(uiState.members) { uiState.members.associateBy { it.userId } }
 
     val openOccurrences = remember(uiState.recurringOccurrences) {
         uiState.recurringOccurrences.filter { occ ->
@@ -175,24 +180,54 @@ fun MovementsScreen(
     val filteredPendingOccurrences = remember(
         openOccurrences,
         templatesById,
+        categoriesById,
+        membersById,
         searchQuery,
         selectedFilter,
         selectedCategoryFilterId,
         selectedAuthorFilterId,
         sortOrder
     ) {
-        val query = searchQuery.trim().lowercase(Locale.getDefault())
+        val tokens = searchQuery.trim().lowercase(Locale.getDefault())
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
         openOccurrences.filter { occ ->
-            val isIncome = templatesById[occ.templateId]?.type == TransactionType.INCOME
+            val tpl = templatesById[occ.templateId]
+            val isIncome = tpl?.type == TransactionType.INCOME
             val matchesTab = when (selectedFilter) {
                 MovementFilterTab.ALL -> true
                 MovementFilterTab.INCOME -> isIncome
                 MovementFilterTab.EXPENSE -> !isIncome
                 MovementFilterTab.PENDING -> true
             }
-            val matchesSearch = query.isEmpty() ||
-                occ.titleSnapshot.lowercase(Locale.getDefault()).contains(query) ||
-                occ.periodKey.lowercase(Locale.getDefault()).contains(query)
+            val matchesSearch = if (tokens.isEmpty()) {
+                true
+            } else {
+                val dueDate = LocalDate.ofEpochDay(occ.dueDateEpochDay)
+                val remaining = (occ.expectedAmountCents - occ.paidAmountCents).coerceAtLeast(0L)
+                val catName = categoriesById[occ.categoryId]?.name.orEmpty()
+                val respName = occ.responsibleUserId?.let { membersById[it]?.displayName }.orEmpty()
+                val overdueWord = if (occ.isOverdue(todayEpochDay) && !isIncome) "vencido mora atrasado" else ""
+                val statusWord = if (occ.status == OccurrenceStatus.PARTIAL) "parcial pendiente" else "pendiente"
+                val typeWord = if (isIncome) "ingreso fijo recurrente" else "gasto fijo recurrente servicio vence"
+                val amountStr = String.format(Locale.US, "%.2f %d", remaining / 100.0, remaining / 100L)
+                val searchable = listOf(
+                    occ.titleSnapshot,
+                    occ.periodKey,
+                    catName,
+                    tpl?.description.orEmpty(),
+                    tpl?.notes.orEmpty(),
+                    respName,
+                    dueDate.format(movementDateFmt),
+                    dueDate.toString(),
+                    dueDate.dayOfMonth.toString(),
+                    typeWord,
+                    statusWord,
+                    overdueWord,
+                    amountStr
+                ).joinToString(" ").lowercase(Locale.getDefault())
+                tokens.all { token -> searchable.contains(token) }
+            }
             val matchesCategory = selectedCategoryFilterId == null || occ.categoryId == selectedCategoryFilterId
             val matchesAuthor = selectedAuthorFilterId == null || occ.responsibleUserId == selectedAuthorFilterId
             matchesTab && matchesSearch && matchesCategory && matchesAuthor
@@ -213,13 +248,17 @@ fun MovementsScreen(
 
     val filteredTransactions = remember(
         uiState.transactions,
+        categoriesById,
+        methodsById,
         searchQuery,
         selectedFilter,
         selectedCategoryFilterId,
         selectedAuthorFilterId,
         sortOrder
     ) {
-        val query = searchQuery.trim().lowercase(Locale.getDefault())
+        val tokens = searchQuery.trim().lowercase(Locale.getDefault())
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() }
         uiState.transactions.filter { tx ->
             val matchesTab = when (selectedFilter) {
                 MovementFilterTab.ALL -> true
@@ -227,9 +266,39 @@ fun MovementsScreen(
                 MovementFilterTab.EXPENSE -> tx.type == TransactionType.EXPENSE
                 MovementFilterTab.PENDING -> tx.approvalStatus != ApprovalStatus.APPROVED
             }
-            val matchesSearch = query.isEmpty() ||
-                tx.description.lowercase(Locale.getDefault()).contains(query) ||
-                tx.notes.lowercase(Locale.getDefault()).contains(query)
+            val matchesSearch = if (tokens.isEmpty()) {
+                true
+            } else {
+                val txDate = LocalDate.ofEpochDay(tx.occurredOnEpochDay)
+                val catName = categoriesById[tx.categoryId]?.name.orEmpty()
+                val methodName = methodsById[tx.paymentMethodId]?.name.orEmpty()
+                val typeWord = if (tx.type == TransactionType.INCOME) "ingreso" else "gasto"
+                val fixedWord = if (tx.recurringOccurrenceId != null) "fijo recurrente" else ""
+                val billedWord = if (tx.type == TransactionType.EXPENSE) {
+                    if (tx.isBilled) "facturado factura comprobante" else "no facturado"
+                } else ""
+                val statusWord = when (tx.approvalStatus) {
+                    ApprovalStatus.APPROVED -> "aprobado"
+                    ApprovalStatus.PENDING_APPROVAL -> "pendiente aprobacion"
+                    ApprovalStatus.REJECTED -> "rechazado"
+                }
+                val amountStr = String.format(Locale.US, "%.2f %d", tx.amountCents / 100.0, tx.amountCents / 100L)
+                val searchable = listOf(
+                    tx.description,
+                    tx.notes,
+                    catName,
+                    methodName,
+                    tx.createdByName,
+                    txDate.format(movementDateFmt),
+                    txDate.toString(),
+                    typeWord,
+                    fixedWord,
+                    billedWord,
+                    statusWord,
+                    amountStr
+                ).joinToString(" ").lowercase(Locale.getDefault())
+                tokens.all { token -> searchable.contains(token) }
+            }
             val matchesCategory = selectedCategoryFilterId == null || tx.categoryId == selectedCategoryFilterId
             val matchesAuthor = selectedAuthorFilterId == null || tx.createdBy == selectedAuthorFilterId
             matchesTab && matchesSearch && matchesCategory && matchesAuthor
@@ -311,7 +380,7 @@ fun MovementsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar por descripción o nota...") },
+                    placeholder = { Text("Buscar servicio, pago, fijo, fecha o nota...") },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Search,
@@ -411,14 +480,14 @@ fun MovementsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CategoryFilterChip(
+                    CategoryFilterDropdown(
                         categories = uiState.categories,
                         selectedCategoryId = selectedCategoryFilterId,
                         onSelect = { selectedCategoryFilterId = it },
                         modifier = Modifier.weight(1f)
                     )
                     if (uiState.members.size > 1 || selectedAuthorFilterId != null) {
-                        AuthorFilterChip(
+                        MemberFilterDropdown(
                             members = uiState.members,
                             selectedAuthorId = selectedAuthorFilterId,
                             onSelect = { selectedAuthorFilterId = it },
@@ -1207,138 +1276,6 @@ private fun ApprovalStatusPill(status: ApprovalStatus) {
 }
 
 @Composable
-private fun SecondaryFilterButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = if (active) FinanceTheme.colors.accentSoft else FinanceTheme.colors.surfaceCard,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (active) FinanceTheme.colors.accentOutline else FinanceTheme.colors.outlineGhost
-        ),
-        modifier = modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (active) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (active) FinanceTheme.colors.accentContent else FinanceTheme.colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            Icon(
-                imageVector = Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = if (active) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
-                modifier = Modifier.size(15.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun CategoryFilterChip(
-    categories: List<Category>,
-    selectedCategoryId: String?,
-    onSelect: (String?) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val selectedName = categories.firstOrNull { it.id == selectedCategoryId }?.name
-
-    Box(modifier = modifier) {
-        SecondaryFilterButton(
-            icon = Icons.Rounded.FilterList,
-            label = selectedName ?: "Categoría",
-            active = selectedCategoryId != null,
-            onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth()
-        )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text("Todas las categorías") },
-                onClick = {
-                    expanded = false
-                    onSelect(null)
-                }
-            )
-            categories.forEach { cat ->
-                DropdownMenuItem(
-                    text = { Text(cat.name) },
-                    onClick = {
-                        expanded = false
-                        onSelect(cat.id)
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AuthorFilterChip(
-    members: List<com.hectorzaga.financeapp.domain.model.WorkspaceMember>,
-    selectedAuthorId: String?,
-    onSelect: (String?) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val selectedName = members.firstOrNull { it.userId == selectedAuthorId }?.displayName
-
-    Box(modifier = modifier) {
-        SecondaryFilterButton(
-            icon = Icons.Rounded.Person,
-            label = selectedName ?: "Usuario",
-            active = selectedAuthorId != null,
-            onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth()
-        )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text("Todos los usuarios") },
-                onClick = {
-                    expanded = false
-                    onSelect(null)
-                }
-            )
-            members.forEach { m ->
-                DropdownMenuItem(
-                    text = { Text(m.displayName) },
-                    onClick = {
-                        expanded = false
-                        onSelect(m.userId)
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun SortOrderChip(
     current: MovementSortOrder,
     onSelect: (MovementSortOrder) -> Unit,
@@ -1346,17 +1283,46 @@ private fun SortOrderChip(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
-        SecondaryFilterButton(
+        FinanceFilterButton(
             icon = Icons.Rounded.SwapVert,
             label = current.label,
             active = current != MovementSortOrder.DATE_DESC,
             onClick = { expanded = true },
             modifier = Modifier.fillMaxWidth()
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        FinanceDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
             MovementSortOrder.entries.forEach { order ->
+                val isSelected = order == current
                 DropdownMenuItem(
-                    text = { Text(order.label) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapVert,
+                            contentDescription = null,
+                            tint = if (isSelected) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = order.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) FinanceTheme.colors.accentContent else FinanceTheme.colors.textPrimary
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = FinanceTheme.colors.accentContent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else null,
                     onClick = {
                         expanded = false
                         onSelect(order)

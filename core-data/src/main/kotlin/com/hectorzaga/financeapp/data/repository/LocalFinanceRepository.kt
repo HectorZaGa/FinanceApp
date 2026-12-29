@@ -286,6 +286,40 @@ class LocalFinanceRepository(
         }
     }
 
+    override suspend fun updateMemberDisplayName(
+        workspaceId: String,
+        targetUserId: String,
+        newDisplayName: String,
+        updateAllWorkspaces: Boolean,
+        actorId: String,
+        actorName: String
+    ) {
+        val trimmed = newDisplayName.trim()
+        if (trimmed.isEmpty()) return
+        val now = System.currentTimeMillis()
+        database.withTransaction {
+            if (updateAllWorkspaces) {
+                dao.updateMemberDisplayNameAcrossWorkspaces(targetUserId, trimmed)
+            } else {
+                dao.updateMemberDisplayName(workspaceId, targetUserId, trimmed)
+            }
+            dao.updateTransactionsCreatedByName(targetUserId, trimmed)
+            dao.insertActivityLog(
+                ActivityLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    workspaceId = workspaceId,
+                    actorId = actorId,
+                    actorName = actorName,
+                    entityType = "member",
+                    entityId = targetUserId,
+                    action = "renamed",
+                    summary = "Cambió el nombre a \"$trimmed\"",
+                    createdAtMillis = now
+                )
+            )
+        }
+    }
+
     override suspend fun removeMember(
         workspaceId: String,
         targetUserId: String,

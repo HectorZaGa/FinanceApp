@@ -73,6 +73,15 @@ interface FinanceRepository {
         actorName: String
     )
 
+    suspend fun updateMemberDisplayName(
+        workspaceId: String,
+        targetUserId: String,
+        newDisplayName: String,
+        updateAllWorkspaces: Boolean,
+        actorId: String,
+        actorName: String
+    )
+
     suspend fun removeMember(
         workspaceId: String,
         targetUserId: String,

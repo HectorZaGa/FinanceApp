@@ -392,6 +392,7 @@ private fun FinanceAppRoot(
                         )
                         MainTab.STATS -> StatsScreen(
                             uiState = uiState,
+                            onCreatePeriod = viewModel::createPeriod,
                             onExportMessage = viewModel::emitMessage
                         )
                         MainTab.SPACES -> SpacesScreen(
@@ -400,6 +401,7 @@ private fun FinanceAppRoot(
                             onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
                             onRenameWorkspace = viewModel::renameActiveWorkspace,
                             onAddMember = viewModel::addMember,
+                            onRenameMember = viewModel::renameMember,
                             onUpdateMemberRole = viewModel::updateMemberRole,
                             onRemoveMember = viewModel::removeMember,
                             onSwitchActiveActor = viewModel::switchActiveActor,

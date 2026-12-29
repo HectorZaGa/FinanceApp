@@ -68,7 +68,9 @@ import com.hectorzaga.financeapp.ui.FinanceAppUiState
 import com.hectorzaga.financeapp.ui.components.ActiveMonthNavigator
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.FinanceSegmentedTabs
 import com.hectorzaga.financeapp.ui.components.MonthYearPickerDialog
+import com.hectorzaga.financeapp.ui.components.SegmentedTabOption
 import com.hectorzaga.financeapp.ui.components.SectionLabel
 import com.hectorzaga.financeapp.ui.components.StatusPill
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
@@ -210,24 +212,16 @@ fun RecurringScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Selector de modo: Del mes / Plantillas
+            // Selector de modo: Del mes / Plantillas (control segmentado uniforme)
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RecurringViewMode.entries.forEach { mode ->
-                        val countSuffix = when (mode) {
-                            RecurringViewMode.MONTHLY -> " (${monthOccurrences.size})"
-                            RecurringViewMode.TEMPLATES -> " (${uiState.recurringTemplates.size})"
-                        }
-                        FilterChip(
-                            selected = viewMode == mode,
-                            onClick = { viewMode = mode },
-                            label = { Text(mode.label + countSuffix) }
-                        )
-                    }
-                }
+                FinanceSegmentedTabs(
+                    options = listOf(
+                        SegmentedTabOption("Del mes", monthOccurrences.size),
+                        SegmentedTabOption("Plantillas", uiState.recurringTemplates.size)
+                    ),
+                    selectedIndex = viewMode.ordinal,
+                    onSelect = { idx -> viewMode = RecurringViewMode.entries[idx] }
+                )
             }
 
             if (viewMode == RecurringViewMode.MONTHLY) {

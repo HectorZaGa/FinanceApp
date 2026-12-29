@@ -12,13 +12,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,7 +36,8 @@ import androidx.compose.ui.window.Dialog
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
 
 /**
- * Selector modal visual de día(s) del mes (1–31) con estética FinanceTheme.
+ * Selector modal de día(s) del mes (1–31) inspirado en Material 3 DatePicker
+ * (sin selector de mes, con días circulares limpios y ajuste automático en meses cortos).
  * - `maxSelections = 1`: elige un solo día (ej. mensual, anual).
  * - `maxSelections = 2`: elige dos días distintos (ej. quincenal: días 15 y 30).
  */
@@ -59,48 +61,60 @@ fun DayOfMonthPickerDialog(
     }
 
     val isReady = if (maxSelections == 2) selectedDays.size == 2 else selectedDays.size == 1
+    val headlineText = when {
+        selectedDays.isEmpty() -> if (maxSelections == 2) "Elige 2 días" else "Elige un día"
+        maxSelections == 2 -> "Días ${selectedDays.joinToString(" y ")}"
+        else -> "Día ${selectedDays.first()} de cada mes"
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(28.dp),
             color = FinanceTheme.colors.surfaceCard,
             border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Cabecera estilo Material3 DatePicker (eyebrow + título grande)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = FinanceTheme.colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold
+                        style = MaterialTheme.typography.labelLarge,
+                        color = FinanceTheme.colors.textMuted
                     )
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = FinanceTheme.colors.textMuted
+                        text = headlineText,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Normal,
+                        color = FinanceTheme.colors.textPrimary
                     )
                 }
 
                 HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
 
-                // Cuadrícula 5 filas x 7 columnas = días 1..31
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Cuadrícula limpia de días circulares 1..31 (5 filas x 7 columnas)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     for (row in 0 until 5) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             for (col in 0 until 7) {
                                 val day = row * 7 + col + 1
                                 if (day <= 31) {
                                     val isSelected = day in selectedDays
-                                    DayCell(
+                                    DayCircleCell(
                                         day = day,
                                         selected = isSelected,
                                         onClick = {
@@ -113,49 +127,54 @@ fun DayOfMonthPickerDialog(
                                                     else -> listOf(selectedDays.last(), day).sorted()
                                                 }
                                             }
-                                        },
-                                        modifier = Modifier.weight(1f)
+                                        }
                                     )
                                 } else {
-                                    Spacer(modifier = Modifier.weight(1f))
+                                    Spacer(modifier = Modifier.size(40.dp))
                                 }
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    val hasShortMonthRisk = selectedDays.any { it >= 29 }
+                    Text(
+                        text = if (hasShortMonthRisk) {
+                            "En meses más cortos (ej. feb. 28/29 o meses de 30 días), se ajustará automáticamente al último día disponible."
+                        } else {
+                            subtitle
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FinanceTheme.colors.textMuted,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
                 }
 
-                Text(
-                    text = if (selectedDays.isEmpty()) {
-                        "Selecciona ${if (maxSelections == 2) "2 días" else "un día"} del mes."
-                    } else if (maxSelections == 2) {
-                        "Días elegidos: ${selectedDays.joinToString(" y ")} de cada mes"
-                    } else {
-                        "Día elegido: ${selectedDays.first()} de cada mes"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = FinanceTheme.colors.accentContent
-                )
-
+                // Acciones alineadas a la derecha estilo Material3 DatePicker
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        shape = FinanceTheme.inputShape,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Cancelar")
+                    TextButton(onClick = onDismiss) {
+                        Text(
+                            text = "Cancelar",
+                            color = FinanceTheme.colors.accentContent,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
-                    Button(
+                    TextButton(
                         onClick = { onConfirm(selectedDays.sorted()) },
-                        enabled = isReady,
-                        colors = FinanceTheme.filledButtonColors(),
-                        border = FinanceTheme.filledButtonBorder(),
-                        shape = FinanceTheme.inputShape,
-                        modifier = Modifier.weight(1f)
+                        enabled = isReady
                     ) {
-                        Text("Aceptar")
+                        Text(
+                            text = "Aceptar",
+                            color = if (isReady) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -164,13 +183,12 @@ fun DayOfMonthPickerDialog(
 }
 
 @Composable
-private fun DayCell(
+private fun DayCircleCell(
     day: Int,
     selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
-    val bgColor = if (selected) FinanceTheme.colors.accent else FinanceTheme.colors.surfaceElevated
+    val bgColor = if (selected) FinanceTheme.colors.accent else Color.Transparent
     val textColor = if (selected) FinanceTheme.colors.onAccent else FinanceTheme.colors.textPrimary
     val borderColor = if (selected && FinanceTheme.colors.hasLowSurfaceContrast) {
         FinanceTheme.colors.accentOutline
@@ -179,13 +197,13 @@ private fun DayCell(
     }
 
     Box(
-        modifier = modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(10.dp))
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
             .background(bgColor)
             .then(
                 if (borderColor != Color.Transparent) {
-                    Modifier.border(1.dp, borderColor, RoundedCornerShape(10.dp))
+                    Modifier.border(1.dp, borderColor, CircleShape)
                 } else Modifier
             )
             .clickable(onClick = onClick),
@@ -193,8 +211,8 @@ private fun DayCell(
     ) {
         Text(
             text = day.toString(),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = textColor,
             textAlign = TextAlign.Center
         )

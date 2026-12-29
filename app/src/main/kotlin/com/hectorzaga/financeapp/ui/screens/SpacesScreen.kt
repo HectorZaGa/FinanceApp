@@ -74,6 +74,7 @@ import com.hectorzaga.financeapp.domain.model.WorkspaceMember
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
 import com.hectorzaga.financeapp.ui.components.FinanceCard
+import com.hectorzaga.financeapp.ui.components.FinanceDropdownMenu
 import com.hectorzaga.financeapp.ui.components.QrCodeUtils
 import com.hectorzaga.financeapp.ui.components.SectionLabel
 import com.hectorzaga.financeapp.ui.components.StatusPill
@@ -86,6 +87,7 @@ fun SpacesScreen(
     onOpenCreateWorkspace: () -> Unit,
     onRenameWorkspace: (String) -> Unit,
     onAddMember: (String, WorkspaceRole) -> Unit,
+    onRenameMember: (String, String) -> Unit,
     onUpdateMemberRole: (String, WorkspaceRole) -> Unit,
     onRemoveMember: (String) -> Unit,
     onSwitchActiveActor: (String) -> Unit,
@@ -105,6 +107,7 @@ fun SpacesScreen(
     var showCreateInviteDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
+    var memberToRename by remember { mutableStateOf<WorkspaceMember?>(null) }
     var memberToRemove by remember { mutableStateOf<WorkspaceMember?>(null) }
 
     LazyColumn(
@@ -169,6 +172,7 @@ fun SpacesScreen(
                         isOwner = member.userId == uiState.localProfile.userId,
                         canManage = isAdmin,
                         avatarColor = avatarPaletteColor(index),
+                        onRename = { memberToRename = member },
                         onChangeRole = { newRole -> onUpdateMemberRole(member.userId, newRole) },
                         onRemove = { memberToRemove = member },
                         onSelectAsActor = { onSwitchActiveActor(member.userId) }
@@ -402,6 +406,17 @@ fun SpacesScreen(
                 OutlinedButton(onClick = { showRenameDialog = false }, shape = FinanceTheme.inputShape) {
                     Text("Cancelar")
                 }
+            }
+        )
+    }
+
+    memberToRename?.let { target ->
+        RenameMemberDialog(
+            currentName = target.displayName,
+            onDismiss = { memberToRename = null },
+            onConfirm = { newName ->
+                onRenameMember(target.userId, newName)
+                memberToRename = null
             }
         )
     }
@@ -735,6 +750,7 @@ private fun MemberRow(
     isOwner: Boolean,
     canManage: Boolean,
     avatarColor: Color,
+    onRename: () -> Unit,
     onChangeRole: (WorkspaceRole) -> Unit,
     onRemove: () -> Unit,
     onSelectAsActor: () -> Unit
@@ -776,6 +792,19 @@ private fun MemberRow(
                     style = MaterialTheme.typography.titleMedium,
                     color = FinanceTheme.colors.textPrimary
                 )
+                if (canManage || isOwner) {
+                    IconButton(
+                        onClick = onRename,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Cambiar nombre",
+                            tint = FinanceTheme.colors.textMuted,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
                 if (isCurrentActor) {
                     Icon(
                         imageVector = Icons.Rounded.SwapHoriz,
@@ -811,13 +840,18 @@ private fun MemberRow(
                     Modifier
                 }
             )
-            DropdownMenu(
+            FinanceDropdownMenu(
                 expanded = roleMenuExpanded,
                 onDismissRequest = { roleMenuExpanded = false }
             ) {
                 WorkspaceRole.entries.forEach { role ->
                     DropdownMenuItem(
-                        text = { Text(roleShortLabel(role)) },
+                        text = {
+                            Text(
+                                text = roleShortLabel(role),
+                                color = if (role == member.role) FinanceTheme.colors.accentContent else FinanceTheme.colors.textPrimary
+                            )
+                        },
                         onClick = {
                             roleMenuExpanded = false
                             onChangeRole(role)
@@ -898,6 +932,50 @@ private fun AddMemberDialog(
                 colors = FinanceTheme.filledButtonColors(),
                 shape = FinanceTheme.inputShape
             ) { Text("Agregar") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) { Text("Cancelar") }
+        }
+    )
+}
+
+@Composable
+private fun RenameMemberDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var name by remember(currentName) { mutableStateOf(currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FinanceTheme.colors.surfaceCard,
+        title = {
+            Text(
+                text = "Cambiar nombre",
+                style = MaterialTheme.typography.titleLarge,
+                color = FinanceTheme.colors.textPrimary
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Nombre de la persona") },
+                placeholder = { Text("Ej. Héctor, María, Papá") },
+                singleLine = true,
+                shape = FinanceTheme.inputShape,
+                colors = FinanceTheme.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name.trim()) },
+                enabled = name.trim().isNotEmpty() && name.trim() != currentName,
+                colors = FinanceTheme.filledButtonColors(),
+                border = FinanceTheme.filledButtonBorder(),
+                shape = FinanceTheme.inputShape
+            ) { Text("Guardar") }
         },
         dismissButton = {
             OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) { Text("Cancelar") }

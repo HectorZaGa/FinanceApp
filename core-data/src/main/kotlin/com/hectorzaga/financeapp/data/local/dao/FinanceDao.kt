@@ -57,6 +57,15 @@ interface FinanceDao {
     @Query("UPDATE workspace_members SET role = :newRole WHERE workspaceId = :workspaceId AND userId = :userId")
     suspend fun updateMemberRole(workspaceId: String, userId: String, newRole: String)
 
+    @Query("UPDATE workspace_members SET displayName = :displayName WHERE workspaceId = :workspaceId AND userId = :userId")
+    suspend fun updateMemberDisplayName(workspaceId: String, userId: String, displayName: String)
+
+    @Query("UPDATE workspace_members SET displayName = :displayName WHERE userId = :userId")
+    suspend fun updateMemberDisplayNameAcrossWorkspaces(userId: String, displayName: String)
+
+    @Query("UPDATE transactions SET createdByName = :displayName WHERE createdBy = :userId")
+    suspend fun updateTransactionsCreatedByName(userId: String, displayName: String)
+
     @Query("DELETE FROM workspace_members WHERE workspaceId = :workspaceId AND userId = :userId")
     suspend fun deleteMember(workspaceId: String, userId: String)
 
