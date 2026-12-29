@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -69,6 +70,7 @@ import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.model.sortedForTransactionType
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
 import com.hectorzaga.financeapp.ocr.ReceiptOcrHelper
+import com.hectorzaga.financeapp.ocr.ReceiptQrHelper
 import com.hectorzaga.financeapp.ui.TransactionFormDraft
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
@@ -268,6 +270,56 @@ fun TransactionFormSheet(
         }
     }
 
+    var qrScanMode by remember { mutableStateOf(false) }
+    var pendingQrCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun processQrUri(uri: Uri) {
+        scope.launch {
+            isScanningReceipt = true
+            ocrStatusMessage = null
+            ocrStatusIsError = false
+            val result = ReceiptQrHelper.scanQrFromUri(context, uri, availableCategories)
+            isScanningReceipt = false
+            result.onSuccess { qr ->
+                if (!qr.amountText.isNullOrBlank()) {
+                    amountText = qr.amountText
+                }
+                if (!qr.suggestedDescription.isNullOrBlank() && description.isBlank()) {
+                    description = qr.suggestedDescription
+                }
+                if (!qr.suggestedCategoryId.isNullOrBlank()) {
+                    selectedCategoryId = qr.suggestedCategoryId
+                }
+                if (qr.notesSummary.isNotBlank()) {
+                    notes = if (notes.isBlank()) qr.notesSummary else "$notes\n${qr.notesSummary}"
+                }
+                ocrStatusMessage = "QR leído (${qr.fieldCount} dato(s) extraídos)"
+                ocrStatusIsError = false
+            }.onFailure { err ->
+                ocrStatusMessage = err.message ?: "No se pudo leer el código QR"
+                ocrStatusIsError = true
+            }
+        }
+    }
+
+    val qrCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingQrCameraUri
+        pendingQrCameraUri = null
+        if (success && uri != null) {
+            processQrUri(uri)
+        }
+    }
+
+    val qrGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            processQrUri(uri)
+        }
+    }
+
     val parsedCents = FinanceRules.parseAmountToCents(amountText)
     val isAmountValid = parsedCents != null && parsedCents > 0L
     val canSave = description.trim().isNotEmpty() &&
@@ -365,21 +417,39 @@ fun TransactionFormSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = FinanceTheme.colors.accentContent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Escanear boleta o factura (OCR)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = FinanceTheme.colors.textPrimary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (qrScanMode) Icons.Rounded.QrCodeScanner else Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = FinanceTheme.colors.accentContent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (qrScanMode) "Leer QR de boleta / gasto" else "Escanear boleta o factura (OCR)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FilterChip(
+                                selected = !qrScanMode,
+                                onClick = { qrScanMode = false },
+                                label = { Text("OCR") }
+                            )
+                            FilterChip(
+                                selected = qrScanMode,
+                                onClick = { qrScanMode = true },
+                                label = { Text("QR") }
+                            )
+                        }
                     }
 
                     if (isScanningReceipt) {
@@ -394,7 +464,7 @@ fun TransactionFormSheet(
                                 color = FinanceTheme.colors.accentContent
                             )
                             Text(
-                                text = "Analizando boleta y extrayendo ítems...",
+                                text = if (qrScanMode) "Leyendo código QR del comprobante..." else "Analizando boleta y extrayendo ítems...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = FinanceTheme.colors.textMuted
                             )
@@ -408,8 +478,13 @@ fun TransactionFormSheet(
                                 onClick = {
                                     runCatching {
                                         val uri = ReceiptOcrHelper.createTempReceiptUri(context)
-                                        pendingCameraUri = uri
-                                        takePictureLauncher.launch(uri)
+                                        if (qrScanMode) {
+                                            pendingQrCameraUri = uri
+                                            qrCameraLauncher.launch(uri)
+                                        } else {
+                                            pendingCameraUri = uri
+                                            takePictureLauncher.launch(uri)
+                                        }
                                     }.onFailure { err ->
                                         ocrStatusMessage = "No se pudo abrir la cámara: ${err.message}"
                                         ocrStatusIsError = true
@@ -424,13 +499,12 @@ fun TransactionFormSheet(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Tomar foto")
+                                Text(if (qrScanMode) "Foto QR" else "Tomar foto")
                             }
                             OutlinedButton(
                                 onClick = {
-                                    pickPhotoLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    if (qrScanMode) qrGalleryLauncher.launch(req) else pickPhotoLauncher.launch(req)
                                 },
                                 shape = FinanceTheme.inputShape,
                                 modifier = Modifier.weight(1f)
@@ -441,7 +515,7 @@ fun TransactionFormSheet(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Galería")
+                                Text(if (qrScanMode) "QR galería" else "Galería")
                             }
                         }
                     }
