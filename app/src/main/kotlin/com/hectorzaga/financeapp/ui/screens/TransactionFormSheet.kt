@@ -1,5 +1,9 @@
 package com.hectorzaga.financeapp.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,9 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,10 +51,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -58,8 +68,10 @@ import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.model.sortedForTransactionType
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
+import com.hectorzaga.financeapp.ocr.ReceiptOcrHelper
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -145,6 +157,83 @@ fun TransactionFormSheet(
 
     var showDatePicker by remember { mutableStateOf(false) }
 
+    // Estado y launchers de OCR para leer boletas/facturas desde cámara o galería
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isScanningReceipt by remember { mutableStateOf(false) }
+    var ocrStatusMessage by remember { mutableStateOf<String?>(null) }
+    var ocrStatusIsError by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun processReceiptUri(uri: Uri) {
+        scope.launch {
+            isScanningReceipt = true
+            ocrStatusMessage = null
+            ocrStatusIsError = false
+            val result = ReceiptOcrHelper.scanReceiptFromUri(
+                context = context,
+                imageUri = uri,
+                categories = categories,
+                currency = currency
+            )
+            result.onSuccess { parsed ->
+                parsed.totalAmountCents?.takeIf { it > 0L }?.let { totalCents ->
+                    amountText = String.format(Locale.US, "%.2f", totalCents / 100.0)
+                }
+                if (parsed.formattedDescription.isNotBlank()) {
+                    description = parsed.formattedDescription
+                }
+                if (parsed.isBilled) {
+                    isBilled = true
+                }
+                parsed.detectedEpochDay?.let { epochDay ->
+                    occurredOnEpochDay = epochDay
+                }
+                parsed.suggestedCategoryId?.let { catId ->
+                    if (availableCategories.any { it.id == catId }) {
+                        selectedCategoryId = catId
+                    }
+                }
+                if (notes.isBlank()) {
+                    val noteParts = listOfNotNull(parsed.documentTypeLabel, parsed.merchantName)
+                    if (noteParts.isNotEmpty()) {
+                        notes = noteParts.joinToString(" · ")
+                    }
+                }
+                val docLabel = parsed.documentTypeLabel ?: "Comprobante"
+                val totalStr = parsed.totalAmountCents?.let { currency.formatCents(it) } ?: "sin total"
+                ocrStatusMessage = if (parsed.items.isNotEmpty()) {
+                    "$docLabel leído: ${parsed.items.size} ítem(s) · Total $totalStr"
+                } else {
+                    "$docLabel leído · Total $totalStr (revisa el detalle)"
+                }
+                ocrStatusIsError = false
+            }.onFailure { err ->
+                ocrStatusMessage = err.message ?: "No se pudo leer la imagen."
+                ocrStatusIsError = true
+            }
+            isScanningReceipt = false
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (success && uri != null) {
+            processReceiptUri(uri)
+        }
+    }
+
+    val pickPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            processReceiptUri(uri)
+        }
+    }
+
     val parsedCents = FinanceRules.parseAmountToCents(amountText)
     val isAmountValid = parsedCents != null && parsedCents > 0L
     val canSave = description.trim().isNotEmpty() &&
@@ -220,6 +309,108 @@ fun TransactionFormSheet(
                 )
             }
 
+            // Escáner OCR de boletas/facturas (solo para gastos)
+            if (type == TransactionType.EXPENSE) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(FinanceTheme.inputShape)
+                        .background(FinanceTheme.colors.surfaceElevated)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = FinanceTheme.colors.accentContent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Escanear boleta o factura (OCR)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = FinanceTheme.colors.textPrimary
+                        )
+                    }
+
+                    if (isScanningReceipt) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = FinanceTheme.colors.accentContent
+                            )
+                            Text(
+                                text = "Analizando boleta y extrayendo ítems...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        val uri = ReceiptOcrHelper.createTempReceiptUri(context)
+                                        pendingCameraUri = uri
+                                        takePictureLauncher.launch(uri)
+                                    }.onFailure { err ->
+                                        ocrStatusMessage = "No se pudo abrir la cámara: ${err.message}"
+                                        ocrStatusIsError = true
+                                    }
+                                },
+                                shape = FinanceTheme.inputShape,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoCamera,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Tomar foto")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    pickPhotoLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = FinanceTheme.inputShape,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PhotoLibrary,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Galería")
+                            }
+                        }
+                    }
+
+                    ocrStatusMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (ocrStatusIsError) FinanceTheme.colors.negative else FinanceTheme.colors.positive
+                        )
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { input ->
@@ -248,11 +439,12 @@ fun TransactionFormSheet(
                 label = { Text("Descripción") },
                 placeholder = {
                     Text(
-                        if (type == TransactionType.EXPENSE) "Ej. Supermercado, Internet"
+                        if (type == TransactionType.EXPENSE) "Ej. Supermercado, Internet o detalle de boleta"
                         else "Ej. Sueldo, Proyecto freelance"
                     )
                 },
-                singleLine = true,
+                minLines = 1,
+                maxLines = 6,
                 shape = FinanceTheme.inputShape,
                 colors = FinanceTheme.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()

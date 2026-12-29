@@ -127,6 +127,7 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.play.services.code.scanner)
+    implementation(libs.mlkit.text.recognition)
     implementation(libs.zxing.core)
 
     debugImplementation(libs.androidx.compose.ui.tooling)

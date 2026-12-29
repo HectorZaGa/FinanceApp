@@ -890,7 +890,7 @@ private fun TransactionRowCard(
                     text = transaction.description,
                     style = MaterialTheme.typography.titleMedium,
                     color = FinanceTheme.colors.textPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
