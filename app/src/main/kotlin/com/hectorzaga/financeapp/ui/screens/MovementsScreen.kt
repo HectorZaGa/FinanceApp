@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
@@ -51,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,7 +66,9 @@ import androidx.compose.ui.unit.dp
 import com.hectorzaga.financeapp.domain.model.ApprovalStatus
 import com.hectorzaga.financeapp.domain.model.Category
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
+import com.hectorzaga.financeapp.domain.model.OccurrenceStatus
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
+import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
 import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
@@ -78,7 +82,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private enum class MovementFilterTab(val label: String) {
+enum class MovementFilterTab(val label: String) {
     ALL("Todos"),
     INCOME("Ingresos"),
     EXPENSE("Gastos"),
@@ -121,11 +125,22 @@ fun MovementsScreen(
     ) -> Unit,
     onDeleteTransaction: (String) -> Unit,
     onReviewTransaction: (transactionId: String, approve: Boolean, reason: String?) -> Unit,
+    onRecordOccurrencePayment: (
+        occurrenceId: String,
+        amountCents: Long,
+        lateFeeCents: Long,
+        paidOnEpochDay: Long,
+        paymentMethodId: String,
+        isBilled: Boolean,
+        notes: String
+    ) -> Unit,
+    requestedFilter: Pair<MovementFilterTab, Int>? = null,
     modifier: Modifier = Modifier
 ) {
     val activeWorkspace = uiState.activeWorkspace ?: return
     val activeMember = uiState.activeMember ?: return
     val currency = activeWorkspace.currency
+    val todayEpochDay = remember { LocalDate.now().toEpochDay() }
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(MovementFilterTab.ALL) }
@@ -133,14 +148,68 @@ fun MovementsScreen(
     var selectedAuthorFilterId by remember { mutableStateOf<String?>(null) }
     var sortOrder by remember { mutableStateOf(MovementSortOrder.DATE_DESC) }
 
+    LaunchedEffect(requestedFilter) {
+        requestedFilter?.let { (tab, _) ->
+            selectedFilter = tab
+        }
+    }
+
     var showCreateSheet by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<Transaction?>(null) }
     var detailTransaction by remember { mutableStateOf<Transaction?>(null) }
     var rejectingTransaction by remember { mutableStateOf<Transaction?>(null) }
     var deletingTransaction by remember { mutableStateOf<Transaction?>(null) }
+    var payingOccurrence by remember { mutableStateOf<RecurringOccurrence?>(null) }
 
     val categoriesById = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
     val methodsById = remember(uiState.paymentMethods) { uiState.paymentMethods.associateBy { it.id } }
+    val templatesById = remember(uiState.recurringTemplates) { uiState.recurringTemplates.associateBy { it.id } }
+
+    val openOccurrences = remember(uiState.recurringOccurrences) {
+        uiState.recurringOccurrences.filter { occ ->
+            (occ.status == OccurrenceStatus.PENDING || occ.status == OccurrenceStatus.PARTIAL) &&
+                (occ.expectedAmountCents - occ.paidAmountCents) > 0L
+        }
+    }
+
+    val filteredPendingOccurrences = remember(
+        openOccurrences,
+        templatesById,
+        searchQuery,
+        selectedFilter,
+        selectedCategoryFilterId,
+        selectedAuthorFilterId,
+        sortOrder
+    ) {
+        val query = searchQuery.trim().lowercase(Locale.getDefault())
+        openOccurrences.filter { occ ->
+            val isIncome = templatesById[occ.templateId]?.type == TransactionType.INCOME
+            val matchesTab = when (selectedFilter) {
+                MovementFilterTab.ALL -> true
+                MovementFilterTab.INCOME -> isIncome
+                MovementFilterTab.EXPENSE -> !isIncome
+                MovementFilterTab.PENDING -> true
+            }
+            val matchesSearch = query.isEmpty() ||
+                occ.titleSnapshot.lowercase(Locale.getDefault()).contains(query) ||
+                occ.periodKey.lowercase(Locale.getDefault()).contains(query)
+            val matchesCategory = selectedCategoryFilterId == null || occ.categoryId == selectedCategoryFilterId
+            val matchesAuthor = selectedAuthorFilterId == null || occ.responsibleUserId == selectedAuthorFilterId
+            matchesTab && matchesSearch && matchesCategory && matchesAuthor
+        }.let { list ->
+            when (sortOrder) {
+                MovementSortOrder.DATE_DESC -> list.sortedByDescending { it.dueDateEpochDay }
+                MovementSortOrder.DATE_ASC -> list.sortedBy { it.dueDateEpochDay }
+                MovementSortOrder.AMOUNT_DESC -> list.sortedByDescending { it.expectedAmountCents - it.paidAmountCents }
+                MovementSortOrder.AMOUNT_ASC -> list.sortedBy { it.expectedAmountCents - it.paidAmountCents }
+            }
+        }
+    }
+
+    val pendingOccurrencesRemainingCents = remember(filteredPendingOccurrences) {
+        filteredPendingOccurrences.sumOf { (it.expectedAmountCents - it.paidAmountCents).coerceAtLeast(0L) }
+    }
+    val totalPendingChipCount = uiState.pendingApprovalsCount + openOccurrences.size
 
     val filteredTransactions = remember(
         uiState.transactions,
@@ -277,8 +346,8 @@ fun MovementsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MovementFilterTab.entries.forEach { tab ->
-                        val label = if (tab == MovementFilterTab.PENDING && uiState.pendingApprovalsCount > 0) {
-                            "${tab.label} (${uiState.pendingApprovalsCount})"
+                        val label = if (tab == MovementFilterTab.PENDING && totalPendingChipCount > 0) {
+                            "${tab.label} ($totalPendingChipCount)"
                         } else {
                             tab.label
                         }
@@ -316,44 +385,100 @@ fun MovementsScreen(
                 }
             }
 
-            // Mini resumen de totales aprobados del filtro
+            // Mini resumen de totales del filtro
             item {
                 FinanceCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = "Ingresos aprobados",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = FinanceTheme.colors.textMuted
-                            )
-                            Text(
-                                text = currency.formatCents(approvedIncomeCents),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = FinanceTheme.colors.positive
-                            )
+                    if (selectedFilter == MovementFilterTab.PENDING) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Pendiente por pagar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                                Text(
+                                    text = currency.formatCents(pendingOccurrencesRemainingCents),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = FinanceTheme.colors.pending
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "Por aprobar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                                Text(
+                                    text = "${filteredTransactions.size} mov.",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = FinanceTheme.colors.textPrimary
+                                )
+                            }
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "Gastos aprobados",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = FinanceTheme.colors.textMuted
-                            )
-                            Text(
-                                text = currency.formatCents(approvedExpenseCents),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = FinanceTheme.colors.negative
-                            )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Ingresos aprobados",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                                Text(
+                                    text = currency.formatCents(approvedIncomeCents),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = FinanceTheme.colors.positive
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "Gastos aprobados",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                                Text(
+                                    text = currency.formatCents(approvedExpenseCents),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = FinanceTheme.colors.negative
+                                )
+                            }
+                        }
+                        if (pendingOccurrencesRemainingCents > 0L) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Fijos pendientes en este filtro",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                                Text(
+                                    text = currency.formatCents(pendingOccurrencesRemainingCents),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = FinanceTheme.colors.pending
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (filteredTransactions.isEmpty()) {
+            if (filteredTransactions.isEmpty() && filteredPendingOccurrences.isEmpty()) {
                 item {
                     FinanceCard {
                         Column(
@@ -381,6 +506,21 @@ fun MovementsScreen(
                     }
                 }
             } else {
+                items(filteredPendingOccurrences, key = { "occ_${it.id}" }) { occ ->
+                    val category = categoriesById[occ.categoryId]
+                    val tpl = templatesById[occ.templateId]
+                    val isIncome = tpl?.type == TransactionType.INCOME
+                    PendingOccurrenceMovementCard(
+                        occurrence = occ,
+                        isIncome = isIncome,
+                        currency = currency,
+                        category = category,
+                        todayEpochDay = todayEpochDay,
+                        canPay = activeMember.role.canCreateRecords,
+                        onPayClick = { payingOccurrence = occ }
+                    )
+                }
+
                 items(filteredTransactions, key = { it.id }) { tx ->
                     val category = categoriesById[tx.categoryId]
                     val method = methodsById[tx.paymentMethodId]
@@ -536,6 +676,25 @@ fun MovementsScreen(
         )
     }
 
+    payingOccurrence?.let { occ ->
+        val tpl = templatesById[occ.templateId]
+        val isIncome = tpl?.type == TransactionType.INCOME
+        val defaultLateFee = if (!isIncome) (tpl?.lateFeeCents ?: 0L) else 0L
+        RecordPaymentSheet(
+            occurrence = occ,
+            isIncome = isIncome,
+            defaultLateFeeCents = defaultLateFee,
+            currency = currency,
+            paymentMethods = uiState.paymentMethods,
+            actorRole = activeMember.role,
+            onDismiss = { payingOccurrence = null },
+            onConfirmPayment = { amountCents, lateFeeCents, paidOn, methodId, isBilled, notes ->
+                onRecordOccurrencePayment(occ.id, amountCents, lateFeeCents, paidOn, methodId, isBilled, notes)
+                payingOccurrence = null
+            }
+        )
+    }
+
     deletingTransaction?.let { tx ->
         AlertDialog(
             onDismissRequest = { deletingTransaction = null },
@@ -578,6 +737,103 @@ fun MovementsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun PendingOccurrenceMovementCard(
+    occurrence: RecurringOccurrence,
+    isIncome: Boolean,
+    currency: CurrencyCode,
+    category: Category?,
+    todayEpochDay: Long,
+    canPay: Boolean,
+    onPayClick: () -> Unit
+) {
+    val catColor = category?.let { CategoryIconHelper.parseColor(it.colorHex) }
+        ?: FinanceTheme.colors.accent
+    val remainingCents = (occurrence.expectedAmountCents - occurrence.paidAmountCents).coerceAtLeast(0L)
+    val signedRemaining = if (isIncome) remainingCents else -remainingCents
+    val isOverdue = !isIncome && occurrence.isOverdue(todayEpochDay)
+    val dueLabel = remember(occurrence.dueDateEpochDay) {
+        LocalDate.ofEpochDay(occurrence.dueDateEpochDay).format(movementDateFmt)
+    }
+
+    FinanceCard(onClick = if (canPay) onPayClick else null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(catColor.copy(alpha = 0.20f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = CategoryIconHelper.iconFor(category?.iconKey ?: "category"),
+                    contentDescription = null,
+                    tint = catColor,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = occurrence.titleSnapshot,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = FinanceTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${category?.name ?: "Fijo"} · ${if (isIncome) "Ingreso fijo" else "Gasto fijo"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = FinanceTheme.colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${if (isIncome) "Esperado" else "Vence"}: $dueLabel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isOverdue) FinanceTheme.colors.negative else FinanceTheme.colors.textMuted
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = currency.formatCents(signedRemaining, showSign = true),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isIncome) FinanceTheme.colors.positive else FinanceTheme.colors.pending
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                StatusPill(
+                    text = when {
+                        isOverdue -> "Vencido"
+                        occurrence.status == OccurrenceStatus.PARTIAL -> "Parcial"
+                        else -> "Pendiente"
+                    },
+                    textColor = if (isOverdue) FinanceTheme.colors.negative else FinanceTheme.colors.pending,
+                    backgroundColor = if (isOverdue) FinanceTheme.colors.negativeSoft else FinanceTheme.colors.pendingSoft
+                )
+            }
+        }
+
+        if (canPay) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onPayClick,
+                shape = FinanceTheme.inputShape,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Payments, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (isIncome) "Confirmar ingreso" else "Registrar gasto")
+            }
+        }
     }
 }
 

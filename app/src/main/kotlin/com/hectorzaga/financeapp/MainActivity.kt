@@ -93,6 +93,7 @@ import com.hectorzaga.financeapp.ui.components.FinanceSlidingNavigationBar
 import com.hectorzaga.financeapp.ui.components.NavTabItem
 import com.hectorzaga.financeapp.ui.components.StatusPill
 import com.hectorzaga.financeapp.ui.screens.DashboardScreen
+import com.hectorzaga.financeapp.ui.screens.MovementFilterTab
 import com.hectorzaga.financeapp.ui.screens.MovementsScreen
 import com.hectorzaga.financeapp.ui.screens.RecurringScreen
 import com.hectorzaga.financeapp.ui.screens.SettingsScreen
@@ -248,6 +249,8 @@ private fun FinanceAppRoot(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
     var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
+    var movementsFilterRequest by remember { mutableStateOf<Pair<MovementFilterTab, Int>?>(null) }
+    var movementsFilterSeq by remember { mutableIntStateOf(0) }
     var lastBackPressTime by remember { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -360,7 +363,11 @@ private fun FinanceAppRoot(
                             uiState = uiState,
                             onEnsureMonth = viewModel::ensureRecurringOccurrencesForMonth,
                             onCreatePeriod = viewModel::createPeriod,
-                            onOpenMovements = { selectedTabIndex = MainTab.MOVEMENTS.ordinal },
+                            onOpenMovements = { targetFilter ->
+                                movementsFilterSeq += 1
+                                movementsFilterRequest = targetFilter to movementsFilterSeq
+                                selectedTabIndex = MainTab.MOVEMENTS.ordinal
+                            },
                             onOpenRecurring = { selectedTabIndex = MainTab.RECURRING.ordinal }
                         )
                         MainTab.MOVEMENTS -> MovementsScreen(
@@ -368,7 +375,9 @@ private fun FinanceAppRoot(
                             onCreateTransaction = viewModel::createTransaction,
                             onUpdateTransaction = viewModel::updateTransaction,
                             onDeleteTransaction = viewModel::deleteTransaction,
-                            onReviewTransaction = viewModel::reviewTransaction
+                            onReviewTransaction = viewModel::reviewTransaction,
+                            onRecordOccurrencePayment = viewModel::recordOccurrencePayment,
+                            requestedFilter = movementsFilterRequest
                         )
                         MainTab.RECURRING -> RecurringScreen(
                             uiState = uiState,

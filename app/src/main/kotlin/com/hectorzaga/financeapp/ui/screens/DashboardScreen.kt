@@ -76,7 +76,7 @@ fun DashboardScreen(
     uiState: FinanceAppUiState,
     onEnsureMonth: (year: Int, month: Int) -> Unit,
     onCreatePeriod: (YearMonth) -> Unit,
-    onOpenMovements: () -> Unit,
+    onOpenMovements: (MovementFilterTab) -> Unit,
     onOpenRecurring: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -143,7 +143,7 @@ fun DashboardScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(FinanceTheme.colors.pendingSoft)
-                        .clickable(onClick = onOpenMovements)
+                        .clickable { onOpenMovements(MovementFilterTab.PENDING) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -289,6 +289,7 @@ fun DashboardScreen(
                         label = "Balance neto",
                         value = currency.formatCents(summary.netBalanceCents),
                         valueColor = if (summary.netBalanceCents < 0L) FinanceTheme.colors.negative else FinanceTheme.colors.textPrimary,
+                        onClick = { onOpenMovements(MovementFilterTab.ALL) },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -300,6 +301,7 @@ fun DashboardScreen(
                         subtitle = if (summary.estimatedLateFeesCents > 0L) {
                             "Mora est.: ${currency.formatCents(summary.estimatedLateFeesCents)}"
                         } else null,
+                        onClick = { onOpenMovements(MovementFilterTab.PENDING) },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -318,6 +320,7 @@ fun DashboardScreen(
                         subtitle = if (summary.pendingRecurringIncomeCents > 0L) {
                             "Fijo por confirmar: ${currency.formatCents(summary.pendingRecurringIncomeCents)}"
                         } else null,
+                        onClick = { onOpenMovements(MovementFilterTab.INCOME) },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -329,6 +332,7 @@ fun DashboardScreen(
                         subtitle = if (summary.pendingRecurringCents > 0L) {
                             "Pagados: ${currency.formatCents(summary.paidExpenseCents)}"
                         } else null,
+                        onClick = { onOpenMovements(MovementFilterTab.EXPENSE) },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -336,7 +340,7 @@ fun DashboardScreen(
                 }
 
                 // Indicadores complementarios: Vencidos + Total recurrentes del mes
-                FinanceCard {
+                FinanceCard(onClick = onOpenRecurring) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -552,7 +556,7 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SectionLabel(text = "ÚLTIMOS MOVIMIENTOS")
-                    TextButton(onClick = onOpenMovements) { Text("Ver todos") }
+                    TextButton(onClick = { onOpenMovements(MovementFilterTab.ALL) }) { Text("Ver todos") }
                 }
                 if (summary.recentTransactions.isEmpty()) {
                     Text(
@@ -690,9 +694,13 @@ private fun KpiCard(
     value: String,
     valueColor: Color,
     modifier: Modifier = Modifier,
-    subtitle: String? = null
+    subtitle: String? = null,
+    onClick: (() -> Unit)? = null
 ) {
-    FinanceCard(modifier = modifier.heightIn(min = 96.dp)) {
+    FinanceCard(
+        modifier = modifier.heightIn(min = 96.dp),
+        onClick = onClick
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
