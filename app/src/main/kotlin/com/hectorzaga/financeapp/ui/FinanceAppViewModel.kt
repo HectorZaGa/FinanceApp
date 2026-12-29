@@ -438,6 +438,7 @@ class FinanceAppViewModel(
         occurredOnEpochDay: Long,
         categoryId: String,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String
     ) {
         val state = uiState.value
@@ -447,7 +448,7 @@ class FinanceAppViewModel(
             runCatching {
                 repository.createTransaction(
                     ws.id, type, description, amountCents, occurredOnEpochDay,
-                    categoryId, paymentMethodId, notes, actor.userId, actor.displayName, actor.role
+                    categoryId, paymentMethodId, isBilled, notes, actor.userId, actor.displayName, actor.role
                 )
             }.onSuccess { created ->
                 val msg = if (created.approvalStatus == ApprovalStatus.PENDING_APPROVAL) {
@@ -468,6 +469,7 @@ class FinanceAppViewModel(
         occurredOnEpochDay: Long,
         categoryId: String,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String
     ) {
         val actor = uiState.value.activeMember ?: return
@@ -475,7 +477,7 @@ class FinanceAppViewModel(
             runCatching {
                 repository.updateTransaction(
                     transactionId, type, description, amountCents, occurredOnEpochDay,
-                    categoryId, paymentMethodId, notes, actor.userId, actor.displayName, actor.role
+                    categoryId, paymentMethodId, isBilled, notes, actor.userId, actor.displayName, actor.role
                 )
             }.onSuccess { _messages.tryEmit("Movimiento actualizado") }
                 .onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar el movimiento") }
@@ -638,6 +640,7 @@ class FinanceAppViewModel(
         lateFeeCents: Long,
         paidOnEpochDay: Long,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String
     ) {
         val actor = uiState.value.activeMember ?: return
@@ -649,6 +652,7 @@ class FinanceAppViewModel(
                     lateFeeCents = lateFeeCents,
                     paidOnEpochDay = paidOnEpochDay,
                     paymentMethodId = paymentMethodId,
+                    isBilled = isBilled,
                     notes = notes,
                     actorId = actor.userId,
                     actorName = actor.displayName,

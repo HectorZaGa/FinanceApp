@@ -105,6 +105,7 @@ fun MovementsScreen(
         occurredOnEpochDay: Long,
         categoryId: String,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String
     ) -> Unit,
     onUpdateTransaction: (
@@ -115,6 +116,7 @@ fun MovementsScreen(
         occurredOnEpochDay: Long,
         categoryId: String,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String
     ) -> Unit,
     onDeleteTransaction: (String) -> Unit,
@@ -422,8 +424,8 @@ fun MovementsScreen(
             paymentMethods = uiState.paymentMethods,
             actorRole = activeMember.role,
             onDismiss = { showCreateSheet = false },
-            onSubmit = { type, desc, cents, epochDay, catId, pmId, notes ->
-                onCreateTransaction(type, desc, cents, epochDay, catId, pmId, notes)
+            onSubmit = { type, desc, cents, epochDay, catId, pmId, isBilled, notes ->
+                onCreateTransaction(type, desc, cents, epochDay, catId, pmId, isBilled, notes)
                 showCreateSheet = false
             }
         )
@@ -437,8 +439,8 @@ fun MovementsScreen(
             actorRole = activeMember.role,
             editingTransaction = txToEdit,
             onDismiss = { editingTransaction = null },
-            onSubmit = { type, desc, cents, epochDay, catId, pmId, notes ->
-                onUpdateTransaction(txToEdit.id, type, desc, cents, epochDay, catId, pmId, notes)
+            onSubmit = { type, desc, cents, epochDay, catId, pmId, isBilled, notes ->
+                onUpdateTransaction(txToEdit.id, type, desc, cents, epochDay, catId, pmId, isBilled, notes)
                 editingTransaction = null
             }
         )
@@ -656,6 +658,14 @@ private fun TransactionRowCard(
                     fontWeight = FontWeight.SemiBold,
                     color = amountColor
                 )
+                if (transaction.type == TransactionType.EXPENSE) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    StatusPill(
+                        text = if (transaction.isBilled) "Facturado" else "No facturado",
+                        textColor = if (transaction.isBilled) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
+                        backgroundColor = if (transaction.isBilled) FinanceTheme.colors.accentSoft else FinanceTheme.colors.surfaceElevated
+                    )
+                }
                 if (transaction.approvalStatus != ApprovalStatus.APPROVED) {
                     Spacer(modifier = Modifier.height(4.dp))
                     ApprovalStatusPill(status = transaction.approvalStatus)
@@ -770,6 +780,9 @@ private fun TransactionDetailSheet(
             HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
 
             DetailField("Tipo", if (transaction.type == TransactionType.INCOME) "Ingreso" else "Gasto")
+            if (transaction.type == TransactionType.EXPENSE) {
+                DetailField("Facturación", if (transaction.isBilled) "Facturado" else "No facturado")
+            }
             DetailField("Fecha", LocalDate.ofEpochDay(transaction.occurredOnEpochDay).format(movementDateFmt))
             DetailField("Categoría", category?.name ?: "—")
             DetailField("Método de pago", paymentMethod?.name ?: "—")

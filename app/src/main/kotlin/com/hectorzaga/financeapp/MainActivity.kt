@@ -111,10 +111,10 @@ private enum class MainTab(
     val label: String,
     val icon: ImageVector
 ) {
+    STATS("Estadíst.", Icons.Rounded.BarChart),
+    RECURRING("Fijos", Icons.Rounded.CalendarMonth),
     DASHBOARD("Resumen", Icons.Rounded.Dashboard),
     MOVEMENTS("Movim.", Icons.Rounded.SwapHoriz),
-    RECURRING("Fijos", Icons.Rounded.CalendarMonth),
-    STATS("Estadíst.", Icons.Rounded.BarChart),
     SPACES("Espacios", Icons.Rounded.Groups)
 }
 

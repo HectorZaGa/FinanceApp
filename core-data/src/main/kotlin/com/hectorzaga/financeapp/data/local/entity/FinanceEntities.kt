@@ -140,6 +140,7 @@ data class TransactionEntity(
     val occurredOnEpochDay: Long,
     val categoryId: String,
     val paymentMethodId: String,
+    val isBilled: Boolean = false,
     val notes: String,
     val recurringOccurrenceId: String?,
     val createdBy: String,

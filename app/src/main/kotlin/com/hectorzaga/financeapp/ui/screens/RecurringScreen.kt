@@ -133,6 +133,7 @@ fun RecurringScreen(
         lateFeeCents: Long,
         paidOnEpochDay: Long,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String
     ) -> Unit,
     onSetOccurrenceCancelled: (occurrenceId: String, cancelled: Boolean) -> Unit,
@@ -450,8 +451,8 @@ fun RecurringScreen(
             paymentMethods = uiState.paymentMethods,
             actorRole = activeMember.role,
             onDismiss = { payingOccurrence = null },
-            onConfirmPayment = { amountCents, lateFeeCents, paidOn, methodId, notes ->
-                onRecordPayment(occ.id, amountCents, lateFeeCents, paidOn, methodId, notes)
+            onConfirmPayment = { amountCents, lateFeeCents, paidOn, methodId, isBilled, notes ->
+                onRecordPayment(occ.id, amountCents, lateFeeCents, paidOn, methodId, isBilled, notes)
                 payingOccurrence = null
             }
         )

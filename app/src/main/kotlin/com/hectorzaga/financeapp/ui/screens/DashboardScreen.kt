@@ -6,12 +6,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -273,11 +276,39 @@ fun DashboardScreen(
             }
         }
 
-        // Grid 2x2 de KPIs principales (refleja automáticamente ingresos y gastos fijos del mes)
+        // Grid 2x2 de KPIs principales (orden: Balance neto, Pendientes arriba; Ingresos, Gastos abajo)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    KpiCard(
+                        label = "Balance neto",
+                        value = currency.formatCents(summary.netBalanceCents),
+                        valueColor = if (summary.netBalanceCents < 0L) FinanceTheme.colors.negative else FinanceTheme.colors.textPrimary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                    KpiCard(
+                        label = "Gastos pendientes",
+                        value = currency.formatCents(summary.pendingRecurringCents),
+                        valueColor = FinanceTheme.colors.pending,
+                        subtitle = if (summary.estimatedLateFeesCents > 0L) {
+                            "Mora est.: ${currency.formatCents(summary.estimatedLateFeesCents)}"
+                        } else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     KpiCard(
@@ -287,7 +318,9 @@ fun DashboardScreen(
                         subtitle = if (summary.pendingRecurringIncomeCents > 0L) {
                             "Fijo por confirmar: ${currency.formatCents(summary.pendingRecurringIncomeCents)}"
                         } else null,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
                     KpiCard(
                         label = "Gastos del mes",
@@ -296,27 +329,9 @@ fun DashboardScreen(
                         subtitle = if (summary.pendingRecurringCents > 0L) {
                             "Pagados: ${currency.formatCents(summary.paidExpenseCents)}"
                         } else null,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    KpiCard(
-                        label = "Balance neto",
-                        value = currency.formatCents(summary.netBalanceCents),
-                        valueColor = if (summary.netBalanceCents < 0L) FinanceTheme.colors.negative else FinanceTheme.colors.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    KpiCard(
-                        label = "Gastos pendientes",
-                        value = currency.formatCents(summary.pendingRecurringCents),
-                        valueColor = FinanceTheme.colors.pending,
-                        subtitle = if (summary.estimatedLateFeesCents > 0L) {
-                            "Mora est.: ${currency.formatCents(summary.estimatedLateFeesCents)}"
-                        } else null,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     )
                 }
 
@@ -677,7 +692,7 @@ private fun KpiCard(
     modifier: Modifier = Modifier,
     subtitle: String? = null
 ) {
-    FinanceCard(modifier = modifier) {
+    FinanceCard(modifier = modifier.heightIn(min = 96.dp)) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,

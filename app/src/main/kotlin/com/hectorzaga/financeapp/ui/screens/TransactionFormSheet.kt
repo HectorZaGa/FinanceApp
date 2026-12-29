@@ -33,6 +33,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -55,6 +56,7 @@ import com.hectorzaga.financeapp.domain.model.PaymentMethod
 import com.hectorzaga.financeapp.domain.model.Transaction
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.domain.model.sortedForTransactionType
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
@@ -82,6 +84,7 @@ fun TransactionFormSheet(
         occurredOnEpochDay: Long,
         categoryId: String,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String
     ) -> Unit
 ) {
@@ -102,6 +105,9 @@ fun TransactionFormSheet(
     var occurredOnEpochDay by remember(editingTransaction) {
         mutableLongStateOf(editingTransaction?.occurredOnEpochDay ?: todayEpochDay)
     }
+    var isBilled by remember(editingTransaction) {
+        mutableStateOf(editingTransaction?.isBilled ?: false)
+    }
     var notes by remember(editingTransaction) {
         mutableStateOf(editingTransaction?.notes ?: "")
     }
@@ -111,10 +117,10 @@ fun TransactionFormSheet(
             cat.type == type && (cat.isActive || cat.id == editingTransaction?.categoryId)
         }
     }
-    val availableMethods = remember(paymentMethods, editingTransaction) {
-        paymentMethods.filter { pm ->
-            pm.isActive || pm.id == editingTransaction?.paymentMethodId
-        }
+    val availableMethods = remember(paymentMethods, type, editingTransaction) {
+        paymentMethods
+            .filter { pm -> pm.isActive || pm.id == editingTransaction?.paymentMethodId }
+            .sortedForTransactionType(type)
     }
 
     var selectedCategoryId by remember(editingTransaction) {
@@ -129,8 +135,10 @@ fun TransactionFormSheet(
             selectedCategoryId = availableCategories.firstOrNull()?.id ?: ""
         }
     }
-    LaunchedEffect(availableMethods) {
-        if (availableMethods.none { it.id == selectedMethodId }) {
+    LaunchedEffect(availableMethods, type) {
+        if (editingTransaction == null) {
+            selectedMethodId = availableMethods.firstOrNull()?.id ?: ""
+        } else if (availableMethods.none { it.id == selectedMethodId }) {
             selectedMethodId = availableMethods.firstOrNull()?.id ?: ""
         }
     }
@@ -369,6 +377,37 @@ fun TransactionFormSheet(
                 }
             }
 
+            if (type == TransactionType.EXPENSE) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(FinanceTheme.inputShape)
+                        .background(FinanceTheme.colors.surfaceElevated)
+                        .clickable { isBilled = !isBilled }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Gasto facturado",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = FinanceTheme.colors.textPrimary
+                        )
+                        Text(
+                            text = if (isBilled) "Sí, cuenta con factura o comprobante" else "No facturado",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FinanceTheme.colors.textMuted
+                        )
+                    }
+                    Switch(
+                        checked = isBilled,
+                        onCheckedChange = { isBilled = it },
+                        colors = FinanceTheme.switchColors()
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
@@ -400,6 +439,7 @@ fun TransactionFormSheet(
                             occurredOnEpochDay,
                             selectedCategoryId,
                             selectedMethodId,
+                            type == TransactionType.EXPENSE && isBilled,
                             notes.trim()
                         )
                     },

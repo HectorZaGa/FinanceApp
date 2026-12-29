@@ -572,6 +572,7 @@ class LocalFinanceRepository(
         occurredOnEpochDay: Long,
         categoryId: String,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String,
         actorId: String,
         actorName: String,
@@ -581,6 +582,7 @@ class LocalFinanceRepository(
         val initialStatus = FinanceRules.resolveInitialApprovalStatus(actorRole)
         val now = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
+        val effectiveBilled = type == TransactionType.EXPENSE && isBilled
         val entity = TransactionEntity(
             id = id,
             workspaceId = workspaceId,
@@ -590,6 +592,7 @@ class LocalFinanceRepository(
             occurredOnEpochDay = occurredOnEpochDay,
             categoryId = categoryId,
             paymentMethodId = paymentMethodId,
+            isBilled = effectiveBilled,
             notes = notes.trim(),
             recurringOccurrenceId = null,
             createdBy = actorId,
@@ -641,6 +644,7 @@ class LocalFinanceRepository(
         occurredOnEpochDay: Long,
         categoryId: String,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String,
         actorId: String,
         actorName: String,
@@ -659,6 +663,7 @@ class LocalFinanceRepository(
             existing.approvalStatus
         }
         val nextRejection = if (nextStatus == ApprovalStatus.PENDING_APPROVAL) null else existing.rejectionReason
+        val effectiveBilled = type == TransactionType.EXPENSE && isBilled
 
         database.withTransaction {
             dao.updateTransaction(
@@ -669,6 +674,7 @@ class LocalFinanceRepository(
                 occurredOnEpochDay = occurredOnEpochDay,
                 categoryId = categoryId,
                 paymentMethodId = paymentMethodId,
+                isBilled = effectiveBilled,
                 notes = notes.trim(),
                 approvalStatus = nextStatus.name,
                 rejectionReason = nextRejection,
@@ -973,6 +979,7 @@ class LocalFinanceRepository(
         lateFeeCents: Long,
         paidOnEpochDay: Long,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String,
         actorId: String,
         actorName: String,
@@ -1015,6 +1022,7 @@ class LocalFinanceRepository(
                 occurredOnEpochDay = paidOnEpochDay,
                 categoryId = occurrence.categoryId,
                 paymentMethodId = paymentMethodId,
+                isBilled = txType == TransactionType.EXPENSE.name && isBilled,
                 notes = finalNotes,
                 recurringOccurrenceId = occurrence.id,
                 createdBy = actorId,
@@ -1345,6 +1353,7 @@ class LocalFinanceRepository(
                             occurredOnEpochDay = tx.occurredOnEpochDay,
                             categoryId = tx.categoryId,
                             paymentMethodId = tx.paymentMethodId,
+                            isBilled = tx.isBilled,
                             notes = tx.notes,
                             recurringOccurrenceId = tx.recurringOccurrenceId,
                             createdBy = tx.createdBy,
@@ -1547,6 +1556,7 @@ private fun TransactionEntity.toDomain() = Transaction(
     occurredOnEpochDay = occurredOnEpochDay,
     categoryId = categoryId,
     paymentMethodId = paymentMethodId,
+    isBilled = isBilled,
     notes = notes,
     recurringOccurrenceId = recurringOccurrenceId,
     createdBy = createdBy,

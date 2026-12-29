@@ -1,6 +1,7 @@
 package com.hectorzaga.financeapp.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -49,7 +51,9 @@ import androidx.compose.ui.unit.dp
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
 import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
+import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
+import com.hectorzaga.financeapp.domain.model.sortedForTransactionType
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
@@ -76,6 +80,7 @@ fun RecordPaymentSheet(
         lateFeeCents: Long,
         paidOnEpochDay: Long,
         paymentMethodId: String,
+        isBilled: Boolean,
         notes: String
     ) -> Unit
 ) {
@@ -95,11 +100,19 @@ fun RecordPaymentSheet(
         )
     }
     var paidOnEpochDay by remember(occurrence.id) { mutableLongStateOf(todayEpochDay) }
+    var isBilled by remember(occurrence.id) { mutableStateOf(false) }
     var notes by remember(occurrence.id) { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
 
-    val activeMethods = remember(paymentMethods) { paymentMethods.filter { it.isActive } }
-    var selectedMethodId by remember { mutableStateOf(activeMethods.firstOrNull()?.id ?: "") }
+    val txType = if (isIncome) TransactionType.INCOME else TransactionType.EXPENSE
+    val activeMethods = remember(paymentMethods, txType) {
+        paymentMethods
+            .filter { it.isActive }
+            .sortedForTransactionType(txType)
+    }
+    var selectedMethodId by remember(occurrence.id, activeMethods) {
+        mutableStateOf(activeMethods.firstOrNull()?.id ?: "")
+    }
     LaunchedEffect(activeMethods) {
         if (activeMethods.none { it.id == selectedMethodId }) {
             selectedMethodId = activeMethods.firstOrNull()?.id ?: ""
@@ -321,6 +334,37 @@ fun RecordPaymentSheet(
                 }
             }
 
+            if (!isIncome) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(FinanceTheme.inputShape)
+                        .background(FinanceTheme.colors.surfaceElevated)
+                        .clickable { isBilled = !isBilled }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Gasto facturado",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = FinanceTheme.colors.textPrimary
+                        )
+                        Text(
+                            text = if (isBilled) "Sí, cuenta con factura o comprobante" else "No facturado",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = FinanceTheme.colors.textMuted
+                        )
+                    }
+                    Switch(
+                        checked = isBilled,
+                        onCheckedChange = { isBilled = it },
+                        colors = FinanceTheme.switchColors()
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
@@ -346,7 +390,7 @@ fun RecordPaymentSheet(
                     onClick = {
                         val cents = parsedCents ?: return@Button
                         val lateFee = if (isIncome) 0L else (parsedLateFeeCents ?: 0L)
-                        onConfirmPayment(cents, lateFee, paidOnEpochDay, selectedMethodId, notes.trim())
+                        onConfirmPayment(cents, lateFee, paidOnEpochDay, selectedMethodId, !isIncome && isBilled, notes.trim())
                     },
                     enabled = canConfirm,
                     colors = FinanceTheme.filledButtonColors(),

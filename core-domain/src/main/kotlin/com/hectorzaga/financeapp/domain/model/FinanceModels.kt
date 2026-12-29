@@ -160,6 +160,42 @@ data class PaymentMethod(
     val isActive: Boolean = true
 )
 
+fun List<PaymentMethod>.sortedForTransactionType(type: TransactionType): List<PaymentMethod> {
+    fun rank(pm: PaymentMethod): Int {
+        val n = pm.name.lowercase(Locale.ROOT)
+            .replace("á", "a")
+            .replace("é", "e")
+            .replace("í", "i")
+            .replace("ó", "o")
+            .replace("ú", "u")
+        val isCash = "efectivo" in n || "cash" in n
+        val isYape = "yape" in n || "plin" in n
+        val isDebit = "debito" in n || "debit" in n
+        val isTransfer = "transfer" in n
+        val isCredit = "credito" in n || "credit" in n
+        return if (type == TransactionType.INCOME) {
+            when {
+                isTransfer -> 0
+                isCash -> 1
+                isYape -> 2
+                isDebit -> 3
+                isCredit -> 4
+                else -> 99
+            }
+        } else {
+            when {
+                isCash -> 0
+                isYape -> 1
+                isDebit -> 2
+                isTransfer -> 3
+                isCredit -> 4
+                else -> 99
+            }
+        }
+    }
+    return sortedWith(compareBy<PaymentMethod> { rank(it) }.thenBy { it.name.lowercase(Locale.ROOT) })
+}
+
 @Serializable
 data class Transaction(
     val id: String,
@@ -170,6 +206,7 @@ data class Transaction(
     val occurredOnEpochDay: Long,
     val categoryId: String,
     val paymentMethodId: String,
+    val isBilled: Boolean = false,
     val notes: String = "",
     val recurringOccurrenceId: String? = null,
     val createdBy: String,
