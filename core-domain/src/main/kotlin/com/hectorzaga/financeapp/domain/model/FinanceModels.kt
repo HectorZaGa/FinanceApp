@@ -108,6 +108,38 @@ data class AppThemePreferences(
 )
 
 @Serializable
+data class ReminderRule(
+    val id: String,
+    val daysBefore: Int,
+    val hour: Int = 9,
+    val minute: Int = 0,
+    val enabled: Boolean = true
+)
+
+@Serializable
+data class NotificationPreferences(
+    val enabled: Boolean = true,
+    val expenseReminders: List<ReminderRule> = defaultExpenseReminders(),
+    val incomeReminders: List<ReminderRule> = defaultIncomeReminders(),
+    val notifyOverdueExpenses: Boolean = true,
+    val notifyOverdueIncomes: Boolean = true
+) {
+    companion object {
+        fun defaultExpenseReminders(): List<ReminderRule> = listOf(
+            ReminderRule(id = "exp_7d", daysBefore = 7, hour = 9, minute = 0),
+            ReminderRule(id = "exp_2d", daysBefore = 2, hour = 9, minute = 0),
+            ReminderRule(id = "exp_1d", daysBefore = 1, hour = 9, minute = 0),
+            ReminderRule(id = "exp_0d", daysBefore = 0, hour = 9, minute = 0)
+        )
+
+        fun defaultIncomeReminders(): List<ReminderRule> = listOf(
+            ReminderRule(id = "inc_1d", daysBefore = 1, hour = 9, minute = 0),
+            ReminderRule(id = "inc_0d", daysBefore = 0, hour = 9, minute = 0)
+        )
+    }
+}
+
+@Serializable
 data class Workspace(
     val id: String,
     val name: String,

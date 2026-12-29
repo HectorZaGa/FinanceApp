@@ -245,6 +245,8 @@ private fun FinanceAppRoot(
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
+    val transactionDraft by viewModel.transactionDraft.collectAsState()
+    val recurringDraft by viewModel.recurringDraft.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.DASHBOARD.ordinal) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
@@ -377,7 +379,9 @@ private fun FinanceAppRoot(
                             onDeleteTransaction = viewModel::deleteTransaction,
                             onReviewTransaction = viewModel::reviewTransaction,
                             onRecordOccurrencePayment = viewModel::recordOccurrencePayment,
-                            requestedFilter = movementsFilterRequest
+                            requestedFilter = movementsFilterRequest,
+                            createDraft = transactionDraft,
+                            onSaveCreateDraft = viewModel::saveTransactionDraft
                         )
                         MainTab.RECURRING -> RecurringScreen(
                             uiState = uiState,
@@ -388,7 +392,9 @@ private fun FinanceAppRoot(
                             onToggleTemplateActive = viewModel::toggleRecurringTemplateActive,
                             onRecordPayment = viewModel::recordOccurrencePayment,
                             onSetOccurrenceCancelled = viewModel::setOccurrenceCancelled,
-                            onVoidPayment = viewModel::voidOccurrencePayment
+                            onVoidPayment = viewModel::voidOccurrencePayment,
+                            createDraft = recurringDraft,
+                            onSaveCreateDraft = viewModel::saveRecurringDraft
                         )
                         MainTab.STATS -> StatsScreen(
                             uiState = uiState,
@@ -425,6 +431,7 @@ private fun FinanceAppRoot(
                     uiState = uiState,
                     onBack = { showSettings = false },
                     onUpdateThemePrefs = viewModel::updateThemePreferences,
+                    onUpdateNotificationPrefs = viewModel::updateNotificationPreferences,
                     onSaveProfileName = viewModel::updateProfileName,
                     onCreateCategory = viewModel::createCategory,
                     onUpdateCategory = viewModel::updateCategory,

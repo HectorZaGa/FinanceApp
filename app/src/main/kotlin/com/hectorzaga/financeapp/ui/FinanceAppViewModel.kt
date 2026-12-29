@@ -12,6 +12,7 @@ import com.hectorzaga.financeapp.domain.model.Category
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
 import com.hectorzaga.financeapp.domain.model.InviteLinkResult
 import com.hectorzaga.financeapp.domain.model.LocalUserProfile
+import com.hectorzaga.financeapp.domain.model.NotificationPreferences
 import com.hectorzaga.financeapp.domain.model.OccurrencePayment
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
 import com.hectorzaga.financeapp.domain.model.RecurringFrequency
@@ -48,6 +49,7 @@ data class FinanceAppUiState(
     val isReady: Boolean = false,
     val localProfile: LocalUserProfile = LocalUserProfile("", "Administrador"),
     val themePreferences: AppThemePreferences = AppThemePreferences(),
+    val notificationPreferences: NotificationPreferences = NotificationPreferences(),
     val workerBaseUrl: String = LocalPreferencesStore.DEFAULT_WORKER_URL,
     val isSyncBusy: Boolean = false,
     val activeInviteLink: InviteLinkResult? = null,
@@ -87,6 +89,12 @@ class FinanceAppViewModel(
     private val _isSyncBusy = MutableStateFlow(false)
     private val _activeInviteLink = MutableStateFlow<InviteLinkResult?>(null)
     private val _pendingInvitePreview = MutableStateFlow<RemoteInvitePreview?>(null)
+
+    private val _transactionDraft = MutableStateFlow<TransactionFormDraft?>(null)
+    val transactionDraft: StateFlow<TransactionFormDraft?> = _transactionDraft
+
+    private val _recurringDraft = MutableStateFlow<RecurringTemplateFormDraft?>(null)
+    val recurringDraft: StateFlow<RecurringTemplateFormDraft?> = _recurringDraft
 
     private val workspacesFlow = repository.observeWorkspaces()
 
@@ -166,9 +174,10 @@ class FinanceAppViewModel(
         preferences.workerBaseUrl,
         _isSyncBusy,
         _activeInviteLink,
-        _pendingInvitePreview
-    ) { url, busy, invite, preview ->
-        SyncSlice(url, busy, invite, preview)
+        _pendingInvitePreview,
+        preferences.notificationPreferences
+    ) { url, busy, invite, preview, notifPrefs ->
+        SyncSlice(url, busy, invite, preview, notifPrefs)
     }
 
     val uiState: StateFlow<FinanceAppUiState> = combine(
@@ -187,6 +196,7 @@ class FinanceAppViewModel(
             isReady = base.activeWorkspace != null,
             localProfile = base.profile,
             themePreferences = base.theme,
+            notificationPreferences = sync.notificationPreferences,
             workerBaseUrl = sync.workerBaseUrl,
             isSyncBusy = sync.isBusy,
             activeInviteLink = sync.activeInviteLink,
@@ -912,6 +922,19 @@ class FinanceAppViewModel(
         preferences.updateThemePreferences(transform)
     }
 
+    fun updateNotificationPreferences(transform: (NotificationPreferences) -> NotificationPreferences) {
+        preferences.updateNotificationPreferences(transform)
+        onScheduleReminders()
+    }
+
+    fun saveTransactionDraft(draft: TransactionFormDraft?) {
+        _transactionDraft.value = draft?.takeIf { it.hasContent() }
+    }
+
+    fun saveRecurringDraft(draft: RecurringTemplateFormDraft?) {
+        _recurringDraft.value = draft?.takeIf { it.hasContent() }
+    }
+
     fun updateProfileName(name: String) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
@@ -965,7 +988,8 @@ class FinanceAppViewModel(
         val workerBaseUrl: String,
         val isBusy: Boolean,
         val activeInviteLink: InviteLinkResult?,
-        val pendingInvitePreview: RemoteInvitePreview?
+        val pendingInvitePreview: RemoteInvitePreview?,
+        val notificationPreferences: NotificationPreferences
     )
 
     companion object {

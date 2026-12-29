@@ -65,6 +65,7 @@ import com.hectorzaga.financeapp.domain.model.RecurringOccurrence
 import com.hectorzaga.financeapp.domain.model.RecurringTemplate
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.RecurringTemplateFormDraft
 import com.hectorzaga.financeapp.ui.components.ActiveMonthNavigator
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.FinanceCard
@@ -140,6 +141,8 @@ fun RecurringScreen(
     ) -> Unit,
     onSetOccurrenceCancelled: (occurrenceId: String, cancelled: Boolean) -> Unit,
     onVoidPayment: (paymentId: String) -> Unit,
+    createDraft: RecurringTemplateFormDraft? = null,
+    onSaveCreateDraft: (RecurringTemplateFormDraft?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeWorkspace = uiState.activeWorkspace ?: return
@@ -403,8 +406,11 @@ fun RecurringScreen(
             currency = currency,
             categories = uiState.categories,
             members = uiState.members,
+            initialDraft = createDraft,
+            onSaveDraft = onSaveCreateDraft,
             onDismiss = { showCreateTemplateSheet = false },
             onSubmitCreate = { type, name, desc, amount, catId, freq, interval, start, end, dueDay, secondDay, lateFee, resp, notes ->
+                onSaveCreateDraft(null)
                 onCreateTemplate(
                     type, name, desc, amount, catId, freq, interval, start, end,
                     dueDay, secondDay, lateFee, resp, notes, visibleMonth

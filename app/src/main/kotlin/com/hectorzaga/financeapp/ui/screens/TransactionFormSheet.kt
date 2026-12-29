@@ -69,6 +69,7 @@ import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.model.sortedForTransactionType
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
 import com.hectorzaga.financeapp.ocr.ReceiptOcrHelper
+import com.hectorzaga.financeapp.ui.TransactionFormDraft
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
 import kotlinx.coroutines.launch
@@ -88,6 +89,8 @@ fun TransactionFormSheet(
     paymentMethods: List<PaymentMethod>,
     actorRole: WorkspaceRole,
     editingTransaction: Transaction? = null,
+    initialDraft: TransactionFormDraft? = null,
+    onSaveDraft: (TransactionFormDraft?) -> Unit = {},
     onDismiss: () -> Unit,
     onSubmit: (
         type: TransactionType,
@@ -101,27 +104,29 @@ fun TransactionFormSheet(
     ) -> Unit
 ) {
     val todayEpochDay = remember { LocalDate.now().toEpochDay() }
-    var type by remember(editingTransaction) {
-        mutableStateOf(editingTransaction?.type ?: TransactionType.EXPENSE)
+    val draft = if (editingTransaction == null) initialDraft else null
+
+    var type by remember(editingTransaction, draft) {
+        mutableStateOf(editingTransaction?.type ?: draft?.type ?: TransactionType.EXPENSE)
     }
-    var description by remember(editingTransaction) {
-        mutableStateOf(editingTransaction?.description ?: "")
+    var description by remember(editingTransaction, draft) {
+        mutableStateOf(editingTransaction?.description ?: draft?.description ?: "")
     }
-    var amountText by remember(editingTransaction) {
+    var amountText by remember(editingTransaction, draft) {
         mutableStateOf(
             editingTransaction?.let {
                 String.format(Locale.US, "%.2f", it.amountCents / 100.0)
-            } ?: ""
+            } ?: draft?.amountText ?: ""
         )
     }
-    var occurredOnEpochDay by remember(editingTransaction) {
-        mutableLongStateOf(editingTransaction?.occurredOnEpochDay ?: todayEpochDay)
+    var occurredOnEpochDay by remember(editingTransaction, draft) {
+        mutableLongStateOf(editingTransaction?.occurredOnEpochDay ?: draft?.occurredOnEpochDay ?: todayEpochDay)
     }
-    var isBilled by remember(editingTransaction) {
-        mutableStateOf(editingTransaction?.isBilled ?: false)
+    var isBilled by remember(editingTransaction, draft) {
+        mutableStateOf(editingTransaction?.isBilled ?: draft?.isBilled ?: false)
     }
-    var notes by remember(editingTransaction) {
-        mutableStateOf(editingTransaction?.notes ?: "")
+    var notes by remember(editingTransaction, draft) {
+        mutableStateOf(editingTransaction?.notes ?: draft?.notes ?: "")
     }
 
     val availableCategories = remember(categories, type, editingTransaction) {
@@ -135,11 +140,11 @@ fun TransactionFormSheet(
             .sortedForTransactionType(type)
     }
 
-    var selectedCategoryId by remember(editingTransaction) {
-        mutableStateOf(editingTransaction?.categoryId ?: "")
+    var selectedCategoryId by remember(editingTransaction, draft) {
+        mutableStateOf(editingTransaction?.categoryId ?: draft?.categoryId ?: "")
     }
-    var selectedMethodId by remember(editingTransaction) {
-        mutableStateOf(editingTransaction?.paymentMethodId ?: "")
+    var selectedMethodId by remember(editingTransaction, draft) {
+        mutableStateOf(editingTransaction?.paymentMethodId ?: draft?.paymentMethodId ?: "")
     }
 
     LaunchedEffect(availableCategories) {
@@ -148,11 +153,40 @@ fun TransactionFormSheet(
         }
     }
     LaunchedEffect(availableMethods, type) {
-        if (editingTransaction == null) {
-            selectedMethodId = availableMethods.firstOrNull()?.id ?: ""
-        } else if (availableMethods.none { it.id == selectedMethodId }) {
+        if (availableMethods.none { it.id == selectedMethodId }) {
             selectedMethodId = availableMethods.firstOrNull()?.id ?: ""
         }
+    }
+
+    fun currentDraft(): TransactionFormDraft = TransactionFormDraft(
+        type = type,
+        description = description,
+        amountText = amountText,
+        occurredOnEpochDay = occurredOnEpochDay,
+        categoryId = selectedCategoryId,
+        paymentMethodId = selectedMethodId,
+        isBilled = isBilled,
+        notes = notes
+    )
+
+    fun resetToDefault() {
+        type = TransactionType.EXPENSE
+        description = ""
+        amountText = ""
+        occurredOnEpochDay = todayEpochDay
+        isBilled = false
+        notes = ""
+        selectedCategoryId = ""
+        selectedMethodId = ""
+        onSaveDraft(null)
+    }
+
+    fun handleDismiss() {
+        if (editingTransaction == null) {
+            val d = currentDraft()
+            onSaveDraft(if (d.hasContent()) d else null)
+        }
+        onDismiss()
     }
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -243,7 +277,7 @@ fun TransactionFormSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { handleDismiss() },
         sheetState = sheetState,
         containerColor = FinanceTheme.colors.surfaceCard,
         tonalElevation = 0.dp,
@@ -256,11 +290,22 @@ fun TransactionFormSheet(
                 .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = if (editingTransaction == null) "Nuevo movimiento" else "Editar movimiento",
-                style = MaterialTheme.typography.titleLarge,
-                color = FinanceTheme.colors.textPrimary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (editingTransaction == null) "Nuevo movimiento" else "Editar movimiento",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+                if (editingTransaction == null && currentDraft().hasContent()) {
+                    TextButton(onClick = { resetToDefault() }) {
+                        Text("Limpiar", color = FinanceTheme.colors.accentContent)
+                    }
+                }
+            }
 
             if (actorRole.requiresAdminApproval) {
                 Row(
@@ -615,7 +660,7 @@ fun TransactionFormSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = onDismiss,
+                    onClick = { handleDismiss() },
                     shape = FinanceTheme.inputShape,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -624,6 +669,9 @@ fun TransactionFormSheet(
                 Button(
                     onClick = {
                         val cents = parsedCents ?: return@Button
+                        if (editingTransaction == null) {
+                            onSaveDraft(null)
+                        }
                         onSubmit(
                             type,
                             description.trim(),

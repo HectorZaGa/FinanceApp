@@ -59,6 +59,7 @@ import com.hectorzaga.financeapp.domain.model.RecurringTemplate
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
+import com.hectorzaga.financeapp.ui.RecurringTemplateFormDraft
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.DayOfMonthPickerDialog
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
@@ -77,6 +78,8 @@ fun RecurringTemplateFormSheet(
     categories: List<Category>,
     members: List<WorkspaceMember>,
     editingTemplate: RecurringTemplate? = null,
+    initialDraft: RecurringTemplateFormDraft? = null,
+    onSaveDraft: (RecurringTemplateFormDraft?) -> Unit = {},
     onDismiss: () -> Unit,
     onSubmitCreate: (
         type: TransactionType,
@@ -113,55 +116,57 @@ fun RecurringTemplateFormSheet(
     ) -> Unit
 ) {
     val today = remember { LocalDate.now() }
-    var type by remember(editingTemplate) {
-        mutableStateOf(editingTemplate?.type ?: TransactionType.EXPENSE)
+    val draft = if (editingTemplate == null) initialDraft else null
+
+    var type by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.type ?: draft?.type ?: TransactionType.EXPENSE)
     }
-    var name by remember(editingTemplate) {
-        mutableStateOf(editingTemplate?.name ?: "")
+    var name by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.name ?: draft?.name ?: "")
     }
-    var description by remember(editingTemplate) {
-        mutableStateOf(editingTemplate?.description ?: "")
+    var description by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.description ?: draft?.description ?: "")
     }
-    var amountText by remember(editingTemplate) {
+    var amountText by remember(editingTemplate, draft) {
         mutableStateOf(
             editingTemplate?.let {
                 String.format(Locale.US, "%.2f", it.expectedAmountCents / 100.0)
-            } ?: ""
+            } ?: draft?.amountText ?: ""
         )
     }
-    var lateFeeText by remember(editingTemplate) {
+    var lateFeeText by remember(editingTemplate, draft) {
         mutableStateOf(
             editingTemplate?.takeIf { it.lateFeeCents > 0L }?.let {
                 String.format(Locale.US, "%.2f", it.lateFeeCents / 100.0)
-            } ?: ""
+            } ?: draft?.lateFeeText ?: ""
         )
     }
-    var frequency by remember(editingTemplate) {
-        mutableStateOf(editingTemplate?.frequency ?: RecurringFrequency.MONTHLY)
+    var frequency by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.frequency ?: draft?.frequency ?: RecurringFrequency.MONTHLY)
     }
-    var customIntervalText by remember(editingTemplate) {
-        mutableStateOf((editingTemplate?.customIntervalDays ?: 30).toString())
+    var customIntervalText by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.customIntervalDays?.toString() ?: draft?.customIntervalText ?: "30")
     }
-    var dueDayOfMonth by remember(editingTemplate) {
-        mutableIntStateOf(editingTemplate?.dueDayOfMonth ?: today.dayOfMonth)
+    var dueDayOfMonth by remember(editingTemplate, draft) {
+        mutableIntStateOf(editingTemplate?.dueDayOfMonth ?: draft?.dueDayOfMonth ?: today.dayOfMonth)
     }
-    var secondDueDayOfMonth by remember(editingTemplate) {
-        mutableStateOf(editingTemplate?.secondDueDayOfMonth)
+    var secondDueDayOfMonth by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.secondDueDayOfMonth ?: draft?.secondDueDayOfMonth)
     }
-    var startDateEpochDay by remember(editingTemplate) {
-        mutableLongStateOf(editingTemplate?.startDateEpochDay ?: today.toEpochDay())
+    var startDateEpochDay by remember(editingTemplate, draft) {
+        mutableLongStateOf(editingTemplate?.startDateEpochDay ?: draft?.startDateEpochDay ?: today.toEpochDay())
     }
-    var endDateEpochDay by remember(editingTemplate) {
-        mutableStateOf(editingTemplate?.endDateEpochDay)
+    var endDateEpochDay by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.endDateEpochDay ?: draft?.endDateEpochDay)
     }
-    var responsibleUserId by remember(editingTemplate) {
-        mutableStateOf(editingTemplate?.responsibleUserId)
+    var responsibleUserId by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.responsibleUserId ?: draft?.responsibleUserId)
     }
     var isActive by remember(editingTemplate) {
         mutableStateOf(editingTemplate?.isActive ?: true)
     }
-    var notes by remember(editingTemplate) {
-        mutableStateOf(editingTemplate?.notes ?: "")
+    var notes by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.notes ?: draft?.notes ?: "")
     }
     var applyToFuturePending by remember(editingTemplate) {
         mutableStateOf(true)
@@ -172,13 +177,56 @@ fun RecurringTemplateFormSheet(
             cat.type == type && (cat.isActive || cat.id == editingTemplate?.categoryId)
         }
     }
-    var selectedCategoryId by remember(editingTemplate) {
-        mutableStateOf(editingTemplate?.categoryId ?: "")
+    var selectedCategoryId by remember(editingTemplate, draft) {
+        mutableStateOf(editingTemplate?.categoryId ?: draft?.categoryId ?: "")
     }
     LaunchedEffect(availableCategories) {
         if (availableCategories.none { it.id == selectedCategoryId }) {
             selectedCategoryId = availableCategories.firstOrNull()?.id ?: ""
         }
+    }
+
+    fun currentDraft(): RecurringTemplateFormDraft = RecurringTemplateFormDraft(
+        type = type,
+        name = name,
+        description = description,
+        amountText = amountText,
+        lateFeeText = lateFeeText,
+        frequency = frequency,
+        customIntervalText = customIntervalText,
+        dueDayOfMonth = dueDayOfMonth,
+        secondDueDayOfMonth = secondDueDayOfMonth,
+        startDateEpochDay = startDateEpochDay,
+        endDateEpochDay = endDateEpochDay,
+        responsibleUserId = responsibleUserId,
+        categoryId = selectedCategoryId,
+        notes = notes
+    )
+
+    fun resetToDefault() {
+        type = TransactionType.EXPENSE
+        name = ""
+        description = ""
+        amountText = ""
+        lateFeeText = ""
+        frequency = RecurringFrequency.MONTHLY
+        customIntervalText = "30"
+        dueDayOfMonth = today.dayOfMonth
+        secondDueDayOfMonth = null
+        startDateEpochDay = today.toEpochDay()
+        endDateEpochDay = null
+        responsibleUserId = null
+        selectedCategoryId = ""
+        notes = ""
+        onSaveDraft(null)
+    }
+
+    fun handleDismiss() {
+        if (editingTemplate == null) {
+            val d = currentDraft()
+            onSaveDraft(if (d.hasContent()) d else null)
+        }
+        onDismiss()
     }
 
     // Al cambiar a Quincenal, inicializar dos días por defecto (15 y 30) si aún no hay segundo día
@@ -232,7 +280,7 @@ fun RecurringTemplateFormSheet(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { handleDismiss() },
         sheetState = sheetState,
         containerColor = FinanceTheme.colors.surfaceCard,
         tonalElevation = 0.dp,
@@ -245,15 +293,27 @@ fun RecurringTemplateFormSheet(
                 .padding(horizontal = 20.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = when {
-                    editingTemplate != null -> "Editar plantilla recurrente"
-                    isIncome -> "Registrar ingreso fijo"
-                    else -> "Registrar gasto recurrente"
-                },
-                style = MaterialTheme.typography.titleLarge,
-                color = FinanceTheme.colors.textPrimary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = when {
+                        editingTemplate != null -> "Editar plantilla recurrente"
+                        isIncome -> "Registrar ingreso fijo"
+                        else -> "Registrar gasto recurrente"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                if (editingTemplate == null && currentDraft().hasContent()) {
+                    TextButton(onClick = { resetToDefault() }) {
+                        Text("Limpiar", color = FinanceTheme.colors.accentContent)
+                    }
+                }
+            }
 
             // Tipo (solo editable al crear)
             if (editingTemplate == null) {
@@ -603,7 +663,7 @@ fun RecurringTemplateFormSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = onDismiss,
+                    onClick = { handleDismiss() },
                     shape = FinanceTheme.inputShape,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -616,6 +676,7 @@ fun RecurringTemplateFormSheet(
                         val interval = if (frequency == RecurringFrequency.CUSTOM) parsedInterval else null
                         val secondDay = if (isBiweekly) (secondDueDayOfMonth ?: 30) else null
                         if (editingTemplate == null) {
+                            onSaveDraft(null)
                             onSubmitCreate(
                                 type,
                                 name.trim(),

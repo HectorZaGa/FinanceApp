@@ -21,9 +21,11 @@ import androidx.work.WorkerParameters
 import com.hectorzaga.financeapp.MainActivity
 import com.hectorzaga.financeapp.R
 import com.hectorzaga.financeapp.data.local.FinanceDatabase
+import com.hectorzaga.financeapp.data.preferences.LocalPreferencesStore
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 
 class RecurringReminderWorker(
@@ -35,6 +37,11 @@ class RecurringReminderWorker(
         if (!hasNotificationPermission(applicationContext)) {
             return Result.success()
         }
+        val notifPrefs = LocalPreferencesStore.readNotificationPreferences(applicationContext)
+        if (!notifPrefs.enabled) {
+            return Result.success()
+        }
+
         ensureChannel(applicationContext)
 
         val db = FinanceDatabase.getInstance(applicationContext)
@@ -45,22 +52,14 @@ class RecurringReminderWorker(
         val openOccurrences = dao.getAllOpenOccurrencesOnce()
 
         val today = LocalDate.now()
+        val nowTime = LocalTime.now()
         val todayEpoch = today.toEpochDay()
         val dedupPrefs = applicationContext.getSharedPreferences(DEDUP_PREFS, Context.MODE_PRIVATE)
         val todayTag = today.toString()
 
-        val reminderOffsets = setOf(7L, 2L, 1L, 0L)
-
         for (occ in openOccurrences) {
             val remainingCents = (occ.expectedAmountCents - occ.paidAmountCents).coerceAtLeast(0L)
             if (remainingCents <= 0L) continue
-
-            val daysUntilDue = occ.dueDateEpochDay - todayEpoch
-            val isOverdue = daysUntilDue < 0L
-            if (!isOverdue && daysUntilDue !in reminderOffsets) continue
-
-            val dedupKey = "${occ.id}_${todayTag}_$daysUntilDue"
-            if (dedupPrefs.getBoolean(dedupKey, false)) continue
 
             val workspace = workspacesById[occ.workspaceId]
             val currency = runCatching {
@@ -70,55 +69,80 @@ class RecurringReminderWorker(
             val template = templatesById[occ.templateId]
             val isIncome = template?.type == TransactionType.INCOME.name
             val lateFeeCents = if (!isIncome) (template?.lateFeeCents ?: 0L) else 0L
-
             val amountLabel = currency.formatCents(remainingCents)
             val wsPrefix = workspace?.name?.let { "[$it] " } ?: ""
 
-            val (title, body) = if (isIncome) {
-                val whenText = when (daysUntilDue) {
-                    7L -> "en 1 semana"
-                    2L -> "en 2 días"
-                    1L -> "mañana"
-                    0L -> "hoy"
-                    else -> "hace ${-daysUntilDue} día(s)"
-                }
-                val t = if (isOverdue) {
-                    "${wsPrefix}Ingreso pendiente: ${occ.titleSnapshot}"
-                } else {
-                    "${wsPrefix}Ingreso esperado $whenText: ${occ.titleSnapshot}"
-                }
-                val b = "Monto esperado: $amountLabel. Toca para confirmar cuando lo recibas."
-                t to b
-            } else {
-                val whenText = when (daysUntilDue) {
-                    7L -> "vence en 1 semana"
-                    2L -> "vence en 2 días"
-                    1L -> "vence mañana"
-                    0L -> "vence hoy"
-                    else -> "venció hace ${-daysUntilDue} día(s)"
-                }
-                val t = if (isOverdue) {
-                    "${wsPrefix}Gasto vencido: ${occ.titleSnapshot}"
-                } else {
-                    "${wsPrefix}Recordatorio de pago: ${occ.titleSnapshot}"
-                }
-                val lateFeeHint = if (isOverdue && lateFeeCents > 0L) {
-                    " · Mora estimada: ${currency.formatCents(lateFeeCents)}"
-                } else ""
-                val b = "${occ.titleSnapshot} $whenText ($amountLabel)$lateFeeHint. Toca para registrar el gasto."
-                t to b
-            }
+            val daysUntilDue = occ.dueDateEpochDay - todayEpoch
+            if (daysUntilDue < 0L) {
+                val notifyOverdue = if (isIncome) notifPrefs.notifyOverdueIncomes else notifPrefs.notifyOverdueExpenses
+                if (!notifyOverdue) continue
 
-            postNotification(
-                context = applicationContext,
-                notificationId = occ.id.hashCode(),
-                title = title,
-                body = body
-            )
-            dedupPrefs.edit().putBoolean(dedupKey, true).apply()
+                val dedupKey = "${occ.id}_${todayTag}_overdue"
+                if (dedupPrefs.getBoolean(dedupKey, false)) continue
+
+                val overdueDays = -daysUntilDue
+                val (title, body) = if (isIncome) {
+                    "${wsPrefix}Ingreso pendiente: ${occ.titleSnapshot}" to
+                        "Esperado hace $overdueDays día(s) · $amountLabel. Toca para confirmar cuando lo recibas."
+                } else {
+                    val lateFeeHint = if (lateFeeCents > 0L) {
+                        " · Mora estimada: ${currency.formatCents(lateFeeCents)}"
+                    } else ""
+                    "${wsPrefix}Gasto vencido: ${occ.titleSnapshot}" to
+                        "${occ.titleSnapshot} venció hace $overdueDays día(s) ($amountLabel)$lateFeeHint. Toca para registrar el gasto."
+                }
+
+                postNotification(
+                    context = applicationContext,
+                    notificationId = "${occ.id}_overdue".hashCode(),
+                    title = title,
+                    body = body
+                )
+                dedupPrefs.edit().putBoolean(dedupKey, true).apply()
+            } else {
+                val rules = (if (isIncome) notifPrefs.incomeReminders else notifPrefs.expenseReminders)
+                    .filter { it.enabled && it.daysBefore.toLong() == daysUntilDue }
+
+                for (rule in rules) {
+                    val triggerTime = LocalTime.of(rule.hour.coerceIn(0, 23), rule.minute.coerceIn(0, 59))
+                    if (nowTime.isBefore(triggerTime)) continue
+
+                    val dedupKey = "${occ.id}_${todayTag}_${rule.id}"
+                    if (dedupPrefs.getBoolean(dedupKey, false)) continue
+
+                    val whenText = formatDaysUntil(daysUntilDue, isIncome)
+                    val (title, body) = if (isIncome) {
+                        "${wsPrefix}Ingreso esperado $whenText: ${occ.titleSnapshot}" to
+                            "Monto esperado: $amountLabel. Toca para confirmar cuando lo recibas."
+                    } else {
+                        "${wsPrefix}Recordatorio de pago: ${occ.titleSnapshot}" to
+                            "${occ.titleSnapshot} $whenText ($amountLabel). Toca para registrar el gasto."
+                    }
+
+                    postNotification(
+                        context = applicationContext,
+                        notificationId = "${occ.id}_${rule.id}".hashCode(),
+                        title = title,
+                        body = body
+                    )
+                    dedupPrefs.edit().putBoolean(dedupKey, true).apply()
+                }
+            }
         }
 
         return Result.success()
+    }
+
+    private fun formatDaysUntil(daysUntilDue: Long, isIncome: Boolean): String {
+        val verb = if (isIncome) "" else "vence "
+        return when (daysUntilDue) {
+            0L -> "${verb}hoy"
+            1L -> "${verb}mañana"
+            7L -> "${verb}en 1 semana"
+            15L -> "${verb}en medio mes (15 días)"
+            30L -> "${verb}en 1 mes (30 días)"
+            else -> "${verb}en $daysUntilDue días"
+        }
     }
 
     private fun hasNotificationPermission(context: Context): Boolean {
@@ -136,7 +160,7 @@ class RecurringReminderWorker(
                 "Recordatorios financieros",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Avisos de vencimientos de gastos fijos e ingresos esperados (7 días, 2 días, 1 día y mismo día)."
+                description = "Avisos personalizables de gastos fijos e ingresos esperados."
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
@@ -187,13 +211,13 @@ object RecurringReminderScheduler {
 
     fun scheduleDaily(context: Context) {
         val request = PeriodicWorkRequestBuilder<RecurringReminderWorker>(
-            repeatInterval = 12,
-            repeatIntervalTimeUnit = TimeUnit.HOURS
+            repeatInterval = 15,
+            repeatIntervalTimeUnit = TimeUnit.MINUTES
         ).build()
 
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             PERIODIC_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             request
         )
     }

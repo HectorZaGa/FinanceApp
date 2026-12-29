@@ -3,10 +3,13 @@ package com.hectorzaga.financeapp.data.preferences
 import android.content.Context
 import com.hectorzaga.financeapp.domain.model.AppThemePreferences
 import com.hectorzaga.financeapp.domain.model.LocalUserProfile
+import com.hectorzaga.financeapp.domain.model.NotificationPreferences
 import com.hectorzaga.financeapp.domain.model.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.UUID
 
 class LocalPreferencesStore(context: Context) {
@@ -18,6 +21,9 @@ class LocalPreferencesStore(context: Context) {
 
     private val _themePreferences = MutableStateFlow(loadThemePreferences())
     val themePreferences: StateFlow<AppThemePreferences> = _themePreferences.asStateFlow()
+
+    private val _notificationPreferences = MutableStateFlow(loadNotificationPreferences())
+    val notificationPreferences: StateFlow<NotificationPreferences> = _notificationPreferences.asStateFlow()
 
     private val _activeWorkspaceId = MutableStateFlow(prefs.getString(KEY_ACTIVE_WORKSPACE_ID, null))
     val activeWorkspaceId: StateFlow<String?> = _activeWorkspaceId.asStateFlow()
@@ -88,6 +94,21 @@ class LocalPreferencesStore(context: Context) {
         _themePreferences.value = updated
     }
 
+    private fun loadNotificationPreferences(): NotificationPreferences {
+        val raw = prefs.getString(KEY_NOTIFICATION_PREFS, null)
+        if (raw.isNullOrBlank()) return NotificationPreferences()
+        return runCatching {
+            prefsJson.decodeFromString<NotificationPreferences>(raw)
+        }.getOrDefault(NotificationPreferences())
+    }
+
+    fun updateNotificationPreferences(transform: (NotificationPreferences) -> NotificationPreferences) {
+        val updated = transform(_notificationPreferences.value)
+        val encoded = prefsJson.encodeToString(updated)
+        prefs.edit().putString(KEY_NOTIFICATION_PREFS, encoded).apply()
+        _notificationPreferences.value = updated
+    }
+
     fun setActiveWorkspaceId(workspaceId: String) {
         prefs.edit().putString(KEY_ACTIVE_WORKSPACE_ID, workspaceId).apply()
         _activeWorkspaceId.value = workspaceId
@@ -118,5 +139,20 @@ class LocalPreferencesStore(context: Context) {
         private const val KEY_LANGUAGE = "app_language"
         private const val KEY_ACTIVE_WORKSPACE_ID = "active_workspace_id"
         private const val KEY_WORKER_BASE_URL = "worker_base_url"
+        private const val KEY_NOTIFICATION_PREFS = "notification_preferences_json"
+
+        private val prefsJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+
+        fun readNotificationPreferences(context: Context): NotificationPreferences {
+            val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = sp.getString(KEY_NOTIFICATION_PREFS, null)
+            if (raw.isNullOrBlank()) return NotificationPreferences()
+            return runCatching {
+                prefsJson.decodeFromString<NotificationPreferences>(raw)
+            }.getOrDefault(NotificationPreferences())
+        }
     }
 }

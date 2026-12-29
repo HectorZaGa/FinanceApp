@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -74,6 +75,7 @@ import androidx.core.content.FileProvider
 import com.hectorzaga.financeapp.BuildConfig
 import com.hectorzaga.financeapp.domain.model.AppThemePreferences
 import com.hectorzaga.financeapp.domain.model.Category
+import com.hectorzaga.financeapp.domain.model.NotificationPreferences
 import com.hectorzaga.financeapp.domain.model.PaymentMethod
 import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
@@ -91,6 +93,7 @@ import java.io.File
 private enum class SettingsSection {
     MAIN,
     APPEARANCE,
+    NOTIFICATIONS,
     CATEGORIES,
     PAYMENT_METHODS,
     PROFILE_BACKUP,
@@ -102,6 +105,7 @@ fun SettingsScreen(
     uiState: FinanceAppUiState,
     onBack: () -> Unit,
     onUpdateThemePrefs: ((AppThemePreferences) -> AppThemePreferences) -> Unit,
+    onUpdateNotificationPrefs: ((NotificationPreferences) -> NotificationPreferences) -> Unit,
     onSaveProfileName: (String) -> Unit,
     onCreateCategory: (name: String, desc: String, iconKey: String, colorHex: String, type: TransactionType) -> Unit,
     onUpdateCategory: (id: String, name: String, desc: String, iconKey: String, colorHex: String) -> Unit,
@@ -158,6 +162,12 @@ fun SettingsScreen(
                     prefs = uiState.themePreferences,
                     onBackClick = { currentSection = SettingsSection.MAIN },
                     onUpdatePrefs = onUpdateThemePrefs
+                )
+
+                SettingsSection.NOTIFICATIONS -> NotificationsSettingsView(
+                    prefs = uiState.notificationPreferences,
+                    onBackClick = { currentSection = SettingsSection.MAIN },
+                    onUpdatePrefs = onUpdateNotificationPrefs
                 )
 
                 SettingsSection.CATEGORIES -> CategoriesManagementView(
@@ -227,6 +237,22 @@ private fun MainSettingsMenu(
                 title = "Apariencia",
                 subtitle = "Tema, fondo OLED, color de acento, contraste automático e idioma",
                 onClick = { onNavigate(SettingsSection.APPEARANCE) }
+            )
+
+            // 2. Notificaciones (avisos de gastos e ingresos fijos)
+            val notifPrefs = uiState.notificationPreferences
+            val notifSubtitle = if (!notifPrefs.enabled) {
+                "Recordatorios pausados"
+            } else {
+                val expCount = notifPrefs.expenseReminders.count { it.enabled }
+                val incCount = notifPrefs.incomeReminders.count { it.enabled }
+                "Activas · $expCount aviso(s) de gastos · $incCount de ingresos"
+            }
+            SettingsMenuCard(
+                icon = Icons.Rounded.Notifications,
+                title = "Notificaciones",
+                subtitle = notifSubtitle,
+                onClick = { onNavigate(SettingsSection.NOTIFICATIONS) }
             )
 
             // 2. Categorías

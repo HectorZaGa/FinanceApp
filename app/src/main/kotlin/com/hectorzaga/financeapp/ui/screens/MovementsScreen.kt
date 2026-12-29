@@ -74,6 +74,7 @@ import com.hectorzaga.financeapp.domain.model.TransactionType
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.rules.FinanceRules
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.TransactionFormDraft
 import com.hectorzaga.financeapp.ui.components.CategoryFilterDropdown
 import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.FinanceCard
@@ -139,6 +140,8 @@ fun MovementsScreen(
         notes: String
     ) -> Unit,
     requestedFilter: Pair<MovementFilterTab, Int>? = null,
+    createDraft: TransactionFormDraft? = null,
+    onSaveCreateDraft: (TransactionFormDraft?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeWorkspace = uiState.activeWorkspace ?: return
@@ -680,8 +683,11 @@ fun MovementsScreen(
             categories = uiState.categories,
             paymentMethods = uiState.paymentMethods,
             actorRole = activeMember.role,
+            initialDraft = createDraft,
+            onSaveDraft = onSaveCreateDraft,
             onDismiss = { showCreateSheet = false },
             onSubmit = { type, desc, cents, epochDay, catId, pmId, isBilled, notes ->
+                onSaveCreateDraft(null)
                 onCreateTransaction(type, desc, cents, epochDay, catId, pmId, isBilled, notes)
                 showCreateSheet = false
             }
