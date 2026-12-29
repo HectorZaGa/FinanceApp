@@ -1,8 +1,8 @@
 package com.hectorzaga.financeapp.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,6 +28,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
@@ -39,7 +39,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,6 +48,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -337,50 +337,98 @@ fun MovementsScreen(
                 )
             }
 
-            // Chips de tipo / estado
+            // Control segmentado de tipo / estado (ancho completo)
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    color = FinanceTheme.colors.surfaceCard,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    MovementFilterTab.entries.forEach { tab ->
-                        val label = if (tab == MovementFilterTab.PENDING && totalPendingChipCount > 0) {
-                            "${tab.label} ($totalPendingChipCount)"
-                        } else {
-                            tab.label
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MovementFilterTab.entries.forEach { tab ->
+                            val isSelected = selectedFilter == tab
+                            val showBadge = tab == MovementFilterTab.PENDING && totalPendingChipCount > 0
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isSelected) FinanceTheme.colors.accent
+                                        else androidx.compose.ui.graphics.Color.Transparent
+                                    )
+                                    .clickable { selectedFilter = tab }
+                                    .padding(horizontal = 4.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) FinanceTheme.colors.onAccent else FinanceTheme.colors.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (showBadge) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isSelected) FinanceTheme.colors.onAccent.copy(alpha = 0.20f)
+                                                    else FinanceTheme.colors.pendingSoft
+                                                )
+                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = totalPendingChipCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) FinanceTheme.colors.onAccent else FinanceTheme.colors.pending
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        FilterChip(
-                            selected = selectedFilter == tab,
-                            onClick = { selectedFilter = tab },
-                            label = { Text(label) }
-                        )
                     }
                 }
             }
 
-            // Filtros secundarios: Categoría, Usuario, Orden
+            // Filtros secundarios: Categoría, Usuario (si es compartido) y Orden (ancho completo)
             item {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     CategoryFilterChip(
                         categories = uiState.categories,
                         selectedCategoryId = selectedCategoryFilterId,
-                        onSelect = { selectedCategoryFilterId = it }
+                        onSelect = { selectedCategoryFilterId = it },
+                        modifier = Modifier.weight(1f)
                     )
-                    AuthorFilterChip(
-                        members = uiState.members,
-                        selectedAuthorId = selectedAuthorFilterId,
-                        onSelect = { selectedAuthorFilterId = it }
-                    )
+                    if (uiState.members.size > 1 || selectedAuthorFilterId != null) {
+                        AuthorFilterChip(
+                            members = uiState.members,
+                            selectedAuthorId = selectedAuthorFilterId,
+                            onSelect = { selectedAuthorFilterId = it },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     SortOrderChip(
                         current = sortOrder,
-                        onSelect = { sortOrder = it }
+                        onSelect = { sortOrder = it },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -1159,22 +1207,76 @@ private fun ApprovalStatusPill(status: ApprovalStatus) {
 }
 
 @Composable
+private fun SecondaryFilterButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = if (active) FinanceTheme.colors.accentSoft else FinanceTheme.colors.surfaceCard,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (active) FinanceTheme.colors.accentOutline else FinanceTheme.colors.outlineGhost
+        ),
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (active) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (active) FinanceTheme.colors.accentContent else FinanceTheme.colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = if (active) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun CategoryFilterChip(
     categories: List<Category>,
     selectedCategoryId: String?,
-    onSelect: (String?) -> Unit
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedName = categories.firstOrNull { it.id == selectedCategoryId }?.name
 
-    Box {
-        FilterChip(
-            selected = selectedCategoryId != null,
+    Box(modifier = modifier) {
+        SecondaryFilterButton(
+            icon = Icons.Rounded.FilterList,
+            label = selectedName ?: "Categoría",
+            active = selectedCategoryId != null,
             onClick = { expanded = true },
-            leadingIcon = {
-                Icon(Icons.Rounded.FilterList, contentDescription = null, modifier = Modifier.size(16.dp))
-            },
-            label = { Text(selectedName ?: "Categoría") }
+            modifier = Modifier.fillMaxWidth()
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
@@ -1201,19 +1303,19 @@ private fun CategoryFilterChip(
 private fun AuthorFilterChip(
     members: List<com.hectorzaga.financeapp.domain.model.WorkspaceMember>,
     selectedAuthorId: String?,
-    onSelect: (String?) -> Unit
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedName = members.firstOrNull { it.userId == selectedAuthorId }?.displayName
 
-    Box {
-        FilterChip(
-            selected = selectedAuthorId != null,
+    Box(modifier = modifier) {
+        SecondaryFilterButton(
+            icon = Icons.Rounded.Person,
+            label = selectedName ?: "Usuario",
+            active = selectedAuthorId != null,
             onClick = { expanded = true },
-            leadingIcon = {
-                Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp))
-            },
-            label = { Text(selectedName ?: "Usuario") }
+            modifier = Modifier.fillMaxWidth()
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             DropdownMenuItem(
@@ -1239,17 +1341,17 @@ private fun AuthorFilterChip(
 @Composable
 private fun SortOrderChip(
     current: MovementSortOrder,
-    onSelect: (MovementSortOrder) -> Unit
+    onSelect: (MovementSortOrder) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        FilterChip(
-            selected = current != MovementSortOrder.DATE_DESC,
+    Box(modifier = modifier) {
+        SecondaryFilterButton(
+            icon = Icons.Rounded.SwapVert,
+            label = current.label,
+            active = current != MovementSortOrder.DATE_DESC,
             onClick = { expanded = true },
-            leadingIcon = {
-                Icon(Icons.Rounded.SwapVert, contentDescription = null, modifier = Modifier.size(16.dp))
-            },
-            label = { Text(current.label) }
+            modifier = Modifier.fillMaxWidth()
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             MovementSortOrder.entries.forEach { order ->

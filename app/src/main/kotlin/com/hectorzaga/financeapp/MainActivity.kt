@@ -415,9 +415,7 @@ private fun FinanceAppRoot(
         },
         settingsContent = {
             Scaffold(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
+                modifier = Modifier.fillMaxSize(),
                 containerColor = FinanceTheme.colors.canvas,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
             ) { padding ->
