@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -42,7 +44,7 @@ class RecurringReminderWorker(
             return Result.success()
         }
 
-        ensureChannel(applicationContext)
+        ensureChannels(applicationContext)
 
         val db = FinanceDatabase.getInstance(applicationContext)
         val dao = db.financeDao()
@@ -123,7 +125,8 @@ class RecurringReminderWorker(
                         context = applicationContext,
                         notificationId = "${occ.id}_${rule.id}".hashCode(),
                         title = title,
-                        body = body
+                        body = body,
+                        ringAlarm = rule.ringAlarm
                     )
                     dedupPrefs.edit().putBoolean(dedupKey, true).apply()
                 }
@@ -153,17 +156,37 @@ class RecurringReminderWorker(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun ensureChannel(context: Context) {
+    private fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            val defaultChannel = NotificationChannel(
                 CHANNEL_ID,
                 "Recordatorios financieros",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Avisos personalizables de gastos fijos e ingresos esperados."
             }
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
+            manager.createNotificationChannel(defaultChannel)
+
+            val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val alarmAudioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val alarmChannel = NotificationChannel(
+                ALARM_CHANNEL_ID,
+                "Alarmas de recordatorios",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alarmas con sonido y vibración para recordatorios financieros prioritarios."
+                setSound(alarmSound, alarmAudioAttrs)
+                enableVibration(true)
+                vibrationPattern = ALARM_VIBRATION_PATTERN
+                setBypassDnd(true)
+            }
+            manager.createNotificationChannel(alarmChannel)
         }
     }
 
@@ -171,7 +194,8 @@ class RecurringReminderWorker(
         context: Context,
         notificationId: Int,
         title: String,
-        body: String
+        body: String,
+        ringAlarm: Boolean = false
     ) {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -183,15 +207,26 @@ class RecurringReminderWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val channelId = if (ringAlarm) ALARM_CHANNEL_ID else CHANNEL_ID
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(if (ringAlarm) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .build()
+
+        if (ringAlarm) {
+            val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            builder
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setSound(alarmSound)
+                .setVibrate(ALARM_VIBRATION_PATTERN)
+        }
+
+        val notification = builder.build()
 
         runCatching {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
@@ -200,6 +235,8 @@ class RecurringReminderWorker(
 
     companion object {
         private const val CHANNEL_ID = "finance_recurring_reminders"
+        private const val ALARM_CHANNEL_ID = "finance_recurring_alarms"
+        private val ALARM_VIBRATION_PATTERN = longArrayOf(0L, 500L, 250L, 500L, 250L, 700L)
         private const val DEDUP_PREFS = "finance_reminder_dedup"
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
@@ -318,13 +319,14 @@ fun NotificationsSettingsView(
             initialRule = null,
             isExpense = isExpenseTab,
             onDismiss = { showAddDialog = false },
-            onSave = { daysBefore, hour, minute ->
+            onSave = { daysBefore, hour, minute, ringAlarm ->
                 val newRule = ReminderRule(
                     id = UUID.randomUUID().toString(),
                     daysBefore = daysBefore,
                     hour = hour,
                     minute = minute,
-                    enabled = true
+                    enabled = true,
+                    ringAlarm = ringAlarm
                 )
                 updateCurrentList { it + newRule }
                 showAddDialog = false
@@ -337,11 +339,16 @@ fun NotificationsSettingsView(
             initialRule = target,
             isExpense = isExpenseTab,
             onDismiss = { editingRule = null },
-            onSave = { daysBefore, hour, minute ->
+            onSave = { daysBefore, hour, minute, ringAlarm ->
                 updateCurrentList { list ->
                     list.map {
                         if (it.id == target.id) {
-                            it.copy(daysBefore = daysBefore, hour = hour, minute = minute)
+                            it.copy(
+                                daysBefore = daysBefore,
+                                hour = hour,
+                                minute = minute,
+                                ringAlarm = ringAlarm
+                            )
                         } else it
                     }
                 }
@@ -390,12 +397,24 @@ private fun ReminderRuleRowCard(
                     style = MaterialTheme.typography.titleSmall,
                     color = if (active) FinanceTheme.colors.textPrimary else FinanceTheme.colors.textMuted
                 )
-                Spacer(modifier = Modifier.height(3.dp))
-                StatusPill(
-                    text = "A las ${formatTime24(rule.hour, rule.minute)}",
-                    textColor = if (active) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
-                    backgroundColor = if (active) FinanceTheme.colors.accentSoft else FinanceTheme.colors.surfaceElevated
-                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(
+                        text = "A las ${formatTime24(rule.hour, rule.minute)}",
+                        textColor = if (active) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
+                        backgroundColor = if (active) FinanceTheme.colors.accentSoft else FinanceTheme.colors.surfaceElevated
+                    )
+                    if (rule.ringAlarm) {
+                        StatusPill(
+                            text = "Alarma",
+                            textColor = FinanceTheme.colors.pending,
+                            backgroundColor = FinanceTheme.colors.pendingSoft
+                        )
+                    }
+                }
             }
 
             IconButton(
@@ -435,7 +454,7 @@ private fun ReminderRuleEditorDialog(
     initialRule: ReminderRule?,
     isExpense: Boolean,
     onDismiss: () -> Unit,
-    onSave: (daysBefore: Int, hour: Int, minute: Int) -> Unit
+    onSave: (daysBefore: Int, hour: Int, minute: Int, ringAlarm: Boolean) -> Unit
 ) {
     val presetValues = remember { presetDayOptions.map { it.first }.toSet() }
     val initialDays = initialRule?.daysBefore ?: 1
@@ -444,6 +463,7 @@ private fun ReminderRuleEditorDialog(
     var customDaysText by remember(initialRule) { mutableStateOf(initialDays.toString()) }
     var hour by remember(initialRule) { mutableIntStateOf(initialRule?.hour ?: 9) }
     var minute by remember(initialRule) { mutableIntStateOf(initialRule?.minute ?: 0) }
+    var ringAlarm by remember(initialRule) { mutableStateOf(initialRule?.ringAlarm ?: false) }
 
     val effectiveDays = if (isCustomDays) {
         customDaysText.toIntOrNull()?.coerceIn(0, 365)
@@ -578,9 +598,56 @@ private fun ReminderRuleEditorDialog(
                     }
                 }
 
+                // Toggle opcional de alarma sonora para este aviso
+                Surface(
+                    color = FinanceTheme.colors.surfaceElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { ringAlarm = !ringAlarm }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Alarm,
+                                contentDescription = null,
+                                tint = if (ringAlarm) FinanceTheme.colors.pending else FinanceTheme.colors.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Sonar alarma",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = FinanceTheme.colors.textPrimary
+                                )
+                                Text(
+                                    text = "Además de la notificación, reproduce sonido de alarma y vibración.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = ringAlarm,
+                            onCheckedChange = { ringAlarm = it },
+                            colors = FinanceTheme.switchColors()
+                        )
+                    }
+                }
+
                 if (effectiveDays != null) {
+                    val alarmSuffix = if (ringAlarm) " + alarma" else ""
                     Text(
-                        text = "Resumen: ${formatDaysBeforeLabel(effectiveDays)} a las ${formatTime24(hour, minute)}",
+                        text = "Resumen: ${formatDaysBeforeLabel(effectiveDays)} a las ${formatTime24(hour, minute)}$alarmSuffix",
                         style = MaterialTheme.typography.labelMedium,
                         color = FinanceTheme.colors.accentContent
                     )
@@ -591,7 +658,7 @@ private fun ReminderRuleEditorDialog(
             Button(
                 onClick = {
                     val d = effectiveDays ?: return@Button
-                    onSave(d, hour, minute)
+                    onSave(d, hour, minute, ringAlarm)
                 },
                 enabled = canSave,
                 colors = FinanceTheme.filledButtonColors(),

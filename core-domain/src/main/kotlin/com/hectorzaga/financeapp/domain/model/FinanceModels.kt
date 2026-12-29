@@ -113,7 +113,8 @@ data class ReminderRule(
     val daysBefore: Int,
     val hour: Int = 9,
     val minute: Int = 0,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val ringAlarm: Boolean = false
 )
 
 @Serializable
