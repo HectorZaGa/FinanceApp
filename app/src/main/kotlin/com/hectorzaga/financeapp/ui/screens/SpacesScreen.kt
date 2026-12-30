@@ -11,9 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -74,11 +76,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hectorzaga.financeapp.domain.model.InviteLinkResult
+import com.hectorzaga.financeapp.domain.model.Workspace
 import com.hectorzaga.financeapp.domain.model.WorkspaceMember
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.ui.FinanceAppUiState
+import com.hectorzaga.financeapp.ui.components.CategoryIconHelper
 import com.hectorzaga.financeapp.ui.components.FinanceCard
 import com.hectorzaga.financeapp.ui.components.FinanceDropdownMenu
 import com.hectorzaga.financeapp.ui.components.QrCodeUtils
@@ -92,7 +97,7 @@ fun SpacesScreen(
     onSelectWorkspace: (String) -> Unit,
     onOpenCreateWorkspace: () -> Unit,
     onRenameWorkspace: (String) -> Unit,
-    onRenameMember: (String, String) -> Unit,
+    onDeleteWorkspace: (String) -> Unit,
     onUpdateMemberRole: (String, WorkspaceRole) -> Unit,
     onRemoveMember: (String) -> Unit,
     onSwitchActiveActor: (String) -> Unit,
@@ -111,7 +116,7 @@ fun SpacesScreen(
     var showCreateInviteSheet by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
-    var memberToRename by remember { mutableStateOf<WorkspaceMember?>(null) }
+    var workspaceToDelete by remember { mutableStateOf<Workspace?>(null) }
     var memberToRemove by remember { mutableStateOf<WorkspaceMember?>(null) }
 
     LazyColumn(
@@ -176,7 +181,6 @@ fun SpacesScreen(
                         isOwner = member.userId == uiState.localProfile.userId,
                         canManage = isAdmin,
                         avatarColor = avatarPaletteColor(index),
-                        onRename = { memberToRename = member },
                         onChangeRole = { newRole -> onUpdateMemberRole(member.userId, newRole) },
                         onRemove = { memberToRemove = member },
                         onSelectAsActor = { onSwitchActiveActor(member.userId) }
@@ -227,16 +231,18 @@ fun SpacesScreen(
                         )
                         Text(
                             text = if (activeWorkspace.inviteCode != null) {
-                                "Sincronización automática activa · ${uiState.workerBaseUrl.removePrefix("https://")}"
+                                "Sincronización automática activa"
                             } else {
-                                uiState.workerBaseUrl
+                                "Vincula otros dispositivos con QR o código"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (activeWorkspace.inviteCode != null) {
                                 FinanceTheme.colors.positive
                             } else {
                                 FinanceTheme.colors.textMuted
-                            }
+                            },
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (uiState.isSyncBusy) {
@@ -251,7 +257,9 @@ fun SpacesScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (isAdmin) {
@@ -261,22 +269,38 @@ fun SpacesScreen(
                             colors = FinanceTheme.filledButtonColors(),
                             border = FinanceTheme.filledButtonBorder(),
                             shape = FinanceTheme.inputShape,
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
                         ) {
                             Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Invitar QR")
+                            Text(
+                                text = "Invitar QR",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                     OutlinedButton(
                         onClick = { showJoinDialog = true },
                         enabled = !uiState.isSyncBusy,
                         shape = FinanceTheme.inputShape,
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
                     ) {
                         Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Unirse")
+                        Text(
+                            text = "Unirse",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -288,11 +312,17 @@ fun SpacesScreen(
                         colors = FinanceTheme.filledButtonColors(),
                         border = FinanceTheme.filledButtonBorder(),
                         shape = FinanceTheme.inputShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Sincronizar ahora")
+                        Text(
+                            text = "Sincronizar ahora",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -329,22 +359,44 @@ fun SpacesScreen(
                         Text(
                             text = ws.name,
                             style = MaterialTheme.typography.titleMedium,
-                            color = FinanceTheme.colors.textPrimary
+                            color = FinanceTheme.colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         val remoteTag = ws.inviteCode?.let { " · Sala $it" } ?: ""
                         Text(
                             text = "${ws.currency.symbol} · ${ws.currency.name}$remoteTag",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = FinanceTheme.colors.textMuted
+                            color = FinanceTheme.colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Activo",
-                            tint = FinanceTheme.colors.accentContent,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Activo",
+                                tint = FinanceTheme.colors.accentContent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        if (uiState.workspaces.size > 1) {
+                            IconButton(
+                                onClick = { workspaceToDelete = ws },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Eliminar espacio",
+                                    tint = FinanceTheme.colors.negative,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -395,13 +447,41 @@ fun SpacesScreen(
         )
     }
 
-    memberToRename?.let { target ->
-        RenameMemberDialog(
-            currentName = target.displayName,
-            onDismiss = { memberToRename = null },
-            onConfirm = { newName ->
-                onRenameMember(target.userId, newName)
-                memberToRename = null
+    workspaceToDelete?.let { targetWs ->
+        AlertDialog(
+            onDismissRequest = { workspaceToDelete = null },
+            containerColor = FinanceTheme.colors.surfaceCard,
+            title = {
+                Text(
+                    text = "Eliminar espacio",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = FinanceTheme.colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "¿Seguro que deseas eliminar \"${targetWs.name}\" y todos sus movimientos, categorías y fijos guardados en este dispositivo?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = FinanceTheme.colors.textMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteWorkspace(targetWs.id)
+                        workspaceToDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = FinanceTheme.colors.negative,
+                        contentColor = Color.White
+                    ),
+                    shape = FinanceTheme.inputShape
+                ) { Text("Eliminar") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { workspaceToDelete = null }, shape = FinanceTheme.inputShape) {
+                    Text("Cancelar")
+                }
             }
         )
     }
@@ -862,6 +942,7 @@ private fun InviteRoleOptionCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun JoinRemoteWorkspaceDialog(
     onDismiss: () -> Unit,
@@ -869,51 +950,125 @@ private fun JoinRemoteWorkspaceDialog(
     onSubmitCode: (String) -> Unit
 ) {
     var codeOrUrl by remember { mutableStateOf("") }
-    AlertDialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = FinanceTheme.colors.surfaceCard,
-        title = {
-            Text(
-                text = "Unirse a espacio compartido",
-                style = MaterialTheme.typography.titleLarge,
-                color = FinanceTheme.colors.textPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(
-                    onClick = onScanQr,
-                    shape = FinanceTheme.inputShape,
-                    modifier = Modifier.fillMaxWidth()
+        tonalElevation = 0.dp,
+        modifier = Modifier.statusBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(FinanceTheme.colors.accentSoft),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Escanear código QR")
+                    Icon(
+                        imageVector = Icons.Rounded.QrCodeScanner,
+                        contentDescription = null,
+                        tint = FinanceTheme.colors.accentContent,
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
-                OutlinedTextField(
-                    value = codeOrUrl,
-                    onValueChange = { codeOrUrl = it },
-                    label = { Text("O pega código / enlace") },
-                    placeholder = { Text("Ej. A1B2C3D4") },
-                    singleLine = true,
-                    shape = FinanceTheme.inputShape,
-                    colors = FinanceTheme.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Unirse a un espacio",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = FinanceTheme.colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Escanea el QR o pega el código de invitación.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onScanQr,
+                shape = FinanceTheme.inputShape,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Escanear código QR",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSubmitCode(codeOrUrl) },
-                enabled = codeOrUrl.trim().length >= 4,
-                colors = FinanceTheme.filledButtonColors(),
-                shape = FinanceTheme.inputShape
-            ) { Text("Buscar") }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) { Text("Cancelar") }
+
+            OutlinedTextField(
+                value = codeOrUrl,
+                onValueChange = { codeOrUrl = it },
+                label = { Text("O pega código / enlace") },
+                placeholder = { Text("Ej. A1B2C3D4") },
+                singleLine = true,
+                shape = FinanceTheme.inputShape,
+                colors = FinanceTheme.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = FinanceTheme.inputShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    Text(
+                        text = "Cancelar",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Button(
+                    onClick = { onSubmitCode(codeOrUrl) },
+                    enabled = codeOrUrl.trim().length >= 4,
+                    colors = FinanceTheme.filledButtonColors(),
+                    border = FinanceTheme.filledButtonBorder(),
+                    shape = FinanceTheme.inputShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .fillMaxHeight()
+                ) {
+                    Text(
+                        text = "Buscar",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
-    )
+    }
 }
 
 @Composable
@@ -923,7 +1078,6 @@ private fun MemberRow(
     isOwner: Boolean,
     canManage: Boolean,
     avatarColor: Color,
-    onRename: () -> Unit,
     onChangeRole: (WorkspaceRole) -> Unit,
     onRemove: () -> Unit,
     onSelectAsActor: () -> Unit
@@ -948,7 +1102,7 @@ private fun MemberRow(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.Person,
+                imageVector = CategoryIconHelper.profileIconFor(member.avatarIconKey),
                 contentDescription = null,
                 tint = avatarColor,
                 modifier = Modifier.size(22.dp)
@@ -963,21 +1117,11 @@ private fun MemberRow(
                 Text(
                     text = member.displayName,
                     style = MaterialTheme.typography.titleMedium,
-                    color = FinanceTheme.colors.textPrimary
+                    color = FinanceTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
-                if (canManage || isOwner) {
-                    IconButton(
-                        onClick = onRename,
-                        modifier = Modifier.size(26.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Cambiar nombre",
-                            tint = FinanceTheme.colors.textMuted,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
                 if (isCurrentActor) {
                     Icon(
                         imageVector = Icons.Rounded.SwapHoriz,
@@ -990,7 +1134,9 @@ private fun MemberRow(
             Text(
                 text = roleDescription(member.role),
                 style = MaterialTheme.typography.bodyMedium,
-                color = FinanceTheme.colors.textMuted
+                color = FinanceTheme.colors.textMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -1048,50 +1194,6 @@ private fun MemberRow(
             }
         }
     }
-}
-
-@Composable
-private fun RenameMemberDialog(
-    currentName: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
-    var name by remember(currentName) { mutableStateOf(currentName) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = FinanceTheme.colors.surfaceCard,
-        title = {
-            Text(
-                text = "Cambiar nombre",
-                style = MaterialTheme.typography.titleLarge,
-                color = FinanceTheme.colors.textPrimary
-            )
-        },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Nombre de la persona") },
-                placeholder = { Text("Ej. Héctor, María, Papá") },
-                singleLine = true,
-                shape = FinanceTheme.inputShape,
-                colors = FinanceTheme.outlinedTextFieldColors(),
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(name.trim()) },
-                enabled = name.trim().isNotEmpty() && name.trim() != currentName,
-                colors = FinanceTheme.filledButtonColors(),
-                border = FinanceTheme.filledButtonBorder(),
-                shape = FinanceTheme.inputShape
-            ) { Text("Guardar") }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) { Text("Cancelar") }
-        }
-    )
 }
 
 private fun roleShortLabel(role: WorkspaceRole): String = when (role) {

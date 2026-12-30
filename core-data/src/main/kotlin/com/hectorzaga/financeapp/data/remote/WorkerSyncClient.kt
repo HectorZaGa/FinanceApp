@@ -133,7 +133,8 @@ class WorkerSyncClient {
         actorId: String,
         actorName: String,
         actorRole: WorkspaceRole,
-        localSnapshot: WorkspaceSnapshot
+        localSnapshot: WorkspaceSnapshot,
+        isJoin: Boolean = false
     ): Result<RoomStateResult> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanBase = normalizeBaseUrl(baseUrl)
@@ -143,6 +144,7 @@ class WorkerSyncClient {
                 actorId = actorId,
                 actorName = actorName,
                 actorRole = actorRole.name,
+                isJoin = isJoin,
                 snapshot = localSnapshot
             )
             val responseBody = httpRequest(
@@ -268,6 +270,7 @@ private data class SyncRequest(
     val actorId: String,
     val actorName: String,
     val actorRole: String,
+    val isJoin: Boolean = false,
     val snapshot: WorkspaceSnapshot
 )
 

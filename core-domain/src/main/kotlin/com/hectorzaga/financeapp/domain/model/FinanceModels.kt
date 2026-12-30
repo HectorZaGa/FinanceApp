@@ -93,7 +93,8 @@ enum class ThemeMode {
 @Serializable
 data class LocalUserProfile(
     val userId: String,
-    val displayName: String
+    val displayName: String,
+    val avatarIconKey: String = "person"
 )
 
 @Serializable
@@ -169,7 +170,8 @@ data class WorkspaceMember(
     val userId: String,
     val displayName: String,
     val role: WorkspaceRole,
-    val joinedAtMillis: Long
+    val joinedAtMillis: Long,
+    val avatarIconKey: String = "person"
 )
 
 @Serializable

@@ -74,7 +74,11 @@ class LocalFinanceRepository(
     override fun observeActivityLogs(workspaceId: String, limit: Int): Flow<List<ActivityLog>> =
         dao.observeActivityLogs(workspaceId, limit).map { list -> list.map { it.toDomain() } }
 
-    override suspend fun ensureDefaultWorkspace(ownerUserId: String, ownerName: String): Workspace {
+    override suspend fun ensureDefaultWorkspace(
+        ownerUserId: String,
+        ownerName: String,
+        ownerAvatarIconKey: String
+    ): Workspace {
         val existing = dao.getFirstWorkspace()
         if (existing != null) return existing.toDomain()
         return createWorkspace(
@@ -82,7 +86,8 @@ class LocalFinanceRepository(
             currency = CurrencyCode.PEN,
             isShared = false,
             ownerUserId = ownerUserId,
-            ownerName = ownerName
+            ownerName = ownerName,
+            ownerAvatarIconKey = ownerAvatarIconKey
         )
     }
 
@@ -91,7 +96,8 @@ class LocalFinanceRepository(
         currency: CurrencyCode,
         isShared: Boolean,
         ownerUserId: String,
-        ownerName: String
+        ownerName: String,
+        ownerAvatarIconKey: String
     ): Workspace {
         val trimmedName = name.trim().ifEmpty { "Espacio financiero" }
         val now = System.currentTimeMillis()
@@ -117,7 +123,8 @@ class LocalFinanceRepository(
                     userId = ownerUserId,
                     displayName = ownerName,
                     role = WorkspaceRole.ADMIN.name,
-                    joinedAtMillis = now
+                    joinedAtMillis = now,
+                    avatarIconKey = ownerAvatarIconKey.ifBlank { "person" }
                 )
             )
             dao.insertCategories(defaultCategories(workspaceId))
@@ -163,6 +170,21 @@ class LocalFinanceRepository(
                     createdAtMillis = now
                 )
             )
+        }
+    }
+
+    override suspend fun deleteWorkspace(workspaceId: String) {
+        database.withTransaction {
+            dao.deleteOccurrencePaymentsByWorkspace(workspaceId)
+            dao.deleteTransactionsByWorkspace(workspaceId)
+            dao.deleteRecurringOccurrencesByWorkspace(workspaceId)
+            dao.deleteRecurringTemplatesByWorkspace(workspaceId)
+            dao.deleteCategoriesByWorkspace(workspaceId)
+            dao.deletePaymentMethodsByWorkspace(workspaceId)
+            dao.deleteWorkspacePeriodsByWorkspace(workspaceId)
+            dao.deleteActivityLogsByWorkspace(workspaceId)
+            dao.deleteMembersByWorkspace(workspaceId)
+            dao.deleteWorkspaceById(workspaceId)
         }
     }
 
@@ -286,22 +308,24 @@ class LocalFinanceRepository(
         }
     }
 
-    override suspend fun updateMemberDisplayName(
+    override suspend fun updateMemberProfile(
         workspaceId: String,
         targetUserId: String,
         newDisplayName: String,
+        newAvatarIconKey: String,
         updateAllWorkspaces: Boolean,
         actorId: String,
         actorName: String
     ) {
         val trimmed = newDisplayName.trim()
         if (trimmed.isEmpty()) return
+        val icon = newAvatarIconKey.trim().ifEmpty { "person" }
         val now = System.currentTimeMillis()
         database.withTransaction {
             if (updateAllWorkspaces) {
-                dao.updateMemberDisplayNameAcrossWorkspaces(targetUserId, trimmed)
+                dao.updateMemberProfileAcrossWorkspaces(targetUserId, trimmed, icon)
             } else {
-                dao.updateMemberDisplayName(workspaceId, targetUserId, trimmed)
+                dao.updateMemberProfile(workspaceId, targetUserId, trimmed, icon)
             }
             dao.updateTransactionsCreatedByName(targetUserId, trimmed)
             dao.insertActivityLog(
@@ -312,11 +336,67 @@ class LocalFinanceRepository(
                     actorName = actorName,
                     entityType = "member",
                     entityId = targetUserId,
-                    action = "renamed",
-                    summary = "Cambió el nombre a \"$trimmed\"",
+                    action = "profile_updated",
+                    summary = "Actualizó su perfil a \"$trimmed\"",
                     createdAtMillis = now
                 )
             )
+        }
+    }
+
+    override suspend fun migrateLocalUserId(
+        oldUserId: String,
+        newUserId: String,
+        displayName: String,
+        avatarIconKey: String
+    ) {
+        if (oldUserId.isBlank() || newUserId.isBlank() || oldUserId == newUserId) return
+        val now = System.currentTimeMillis()
+        val cleanName = displayName.trim().ifEmpty { "Administrador" }
+        val cleanIcon = avatarIconKey.trim().ifEmpty { "person" }
+
+        database.withTransaction {
+            val allWorkspaces = dao.getAllWorkspacesOnce()
+            for (ws in allWorkspaces) {
+                val members = dao.getMembersOnce(ws.id)
+                val oldMember = members.firstOrNull { it.userId == oldUserId }
+                val existingNew = members.firstOrNull { it.userId == newUserId }
+                if (oldMember != null) {
+                    if (existingNew == null) {
+                        dao.insertMember(
+                            oldMember.copy(
+                                userId = newUserId,
+                                displayName = cleanName,
+                                avatarIconKey = cleanIcon
+                            )
+                        )
+                    } else {
+                        dao.updateMemberProfile(ws.id, newUserId, cleanName, cleanIcon)
+                    }
+                    dao.deleteMember(ws.id, oldUserId)
+                    dao.insertActivityLog(
+                        ActivityLogEntity(
+                            id = UUID.randomUUID().toString(),
+                            workspaceId = ws.id,
+                            actorId = newUserId,
+                            actorName = cleanName,
+                            entityType = "member",
+                            entityId = oldUserId,
+                            action = "removed",
+                            summary = "Migró perfil al identificador estable del dispositivo",
+                            createdAtMillis = now
+                        )
+                    )
+                }
+            }
+            dao.migrateWorkspaceCreatedBy(oldUserId, newUserId)
+            dao.migrateTransactionsCreatedBy(oldUserId, newUserId, cleanName)
+            dao.migrateTransactionsReviewedBy(oldUserId, newUserId)
+            dao.migrateTemplatesCreatedBy(oldUserId, newUserId)
+            dao.migrateTemplatesResponsible(oldUserId, newUserId)
+            dao.migrateOccurrencesResponsible(oldUserId, newUserId)
+            dao.migratePaymentsCreatedBy(oldUserId, newUserId)
+            dao.migrateActivityLogsActor(oldUserId, newUserId, cleanName)
         }
     }
 
@@ -1190,11 +1270,19 @@ class LocalFinanceRepository(
 
     override suspend fun exportWorkspaceSnapshot(workspaceId: String): WorkspaceSnapshot? {
         val ws = dao.getWorkspaceById(workspaceId) ?: return null
+        val members = dao.getMembersOnce(workspaceId).map { it.toDomain() }
+        val activeMemberIds = members.map { it.userId }.toSet()
+        val removedMemberIds = dao.getMemberRemovalLogsOnce(workspaceId)
+            .map { it.entityId }
+            .distinct()
+            .filter { it.isNotBlank() && it !in activeMemberIds }
+
         return WorkspaceSnapshot(
-            version = 1,
+            version = 2,
             exportedAtMillis = System.currentTimeMillis(),
             workspace = ws.toDomain(),
-            members = dao.getMembersOnce(workspaceId).map { it.toDomain() },
+            members = members,
+            removedMemberIds = removedMemberIds,
             periods = dao.getWorkspacePeriodsOnce(workspaceId).map { it.toDomain() },
             categories = dao.getCategoriesOnce(workspaceId).map { it.toDomain() },
             paymentMethods = dao.getPaymentMethodsOnce(workspaceId).map { it.toDomain() },
@@ -1235,12 +1323,25 @@ class LocalFinanceRepository(
         snapshot: WorkspaceSnapshot,
         localUserId: String,
         localDisplayName: String,
+        localAvatarIconKey: String,
         assignedRoleIfJoining: WorkspaceRole?,
-        remoteInviteCode: String?
+        remoteInviteCode: String?,
+        isJoiningViaInvite: Boolean
     ): Workspace {
         val now = System.currentTimeMillis()
+        val cleanIcon = localAvatarIconKey.trim().ifEmpty { "person" }
+        val removedSet = snapshot.removedMemberIds.toMutableSet()
+        if (isJoiningViaInvite) {
+            removedSet.remove(localUserId)
+        }
+        val activeMembersFromSnapshot = snapshot.members
+            .filter { it.userId !in removedSet }
+            .associateBy { it.userId }
+            .values
+            .toMutableList()
+
         val ws = snapshot.workspace.copy(
-            isShared = snapshot.workspace.isShared || remoteInviteCode != null || snapshot.members.size > 1,
+            isShared = snapshot.workspace.isShared || remoteInviteCode != null || activeMembersFromSnapshot.size > 1,
             inviteCode = remoteInviteCode ?: snapshot.workspace.inviteCode
         )
 
@@ -1258,27 +1359,51 @@ class LocalFinanceRepository(
                 )
             )
 
-            val mergedMembers = snapshot.members.toMutableList()
-            if (mergedMembers.none { it.userId == localUserId }) {
-                mergedMembers += WorkspaceMember(
+            // Eliminar localmente cualquier miembro marcado como eliminado en el snapshot
+            for (removedId in removedSet) {
+                dao.deleteMember(ws.id, removedId)
+            }
+            if (isJoiningViaInvite) {
+                dao.clearMemberRemovalLogs(ws.id, localUserId)
+            }
+
+            // Asegurar que el usuario local figure una sola vez con su nombre e ícono actual
+            val existingLocalIdx = activeMembersFromSnapshot.indexOfFirst { it.userId == localUserId }
+            if (existingLocalIdx >= 0) {
+                val cur = activeMembersFromSnapshot[existingLocalIdx]
+                activeMembersFromSnapshot[existingLocalIdx] = cur.copy(
+                    displayName = localDisplayName,
+                    avatarIconKey = cleanIcon
+                )
+            } else if (localUserId !in removedSet) {
+                activeMembersFromSnapshot += WorkspaceMember(
                     workspaceId = ws.id,
                     userId = localUserId,
                     displayName = localDisplayName,
                     role = assignedRoleIfJoining ?: WorkspaceRole.ADMIN,
-                    joinedAtMillis = now
+                    joinedAtMillis = now,
+                    avatarIconKey = cleanIcon
                 )
             }
+
             dao.insertMembers(
-                mergedMembers.map { m ->
+                activeMembersFromSnapshot.map { m ->
                     WorkspaceMemberEntity(
                         workspaceId = ws.id,
                         userId = m.userId,
                         displayName = m.displayName,
                         role = m.role.name,
-                        joinedAtMillis = m.joinedAtMillis
+                        joinedAtMillis = m.joinedAtMillis,
+                        avatarIconKey = m.avatarIconKey.ifBlank { "person" }
                     )
                 }
             )
+            // Propagar el nombre actualizado de cada miembro a sus movimientos locales
+            for (m in activeMembersFromSnapshot) {
+                if (m.displayName.isNotBlank()) {
+                    dao.updateTransactionsCreatedByName(m.userId, m.displayName)
+                }
+            }
 
             if (snapshot.periods.isNotEmpty()) {
                 dao.insertWorkspacePeriods(
@@ -1552,7 +1677,8 @@ private fun WorkspaceMemberEntity.toDomain() = WorkspaceMember(
     userId = userId,
     displayName = displayName,
     role = runCatching { WorkspaceRole.valueOf(role) }.getOrDefault(WorkspaceRole.VIEWER),
-    joinedAtMillis = joinedAtMillis
+    joinedAtMillis = joinedAtMillis,
+    avatarIconKey = avatarIconKey.ifBlank { "person" }
 )
 
 private fun WorkspacePeriodEntity.toDomain() = WorkspacePeriod(

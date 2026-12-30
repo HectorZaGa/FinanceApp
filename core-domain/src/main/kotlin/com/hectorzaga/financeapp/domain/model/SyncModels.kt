@@ -4,10 +4,13 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class WorkspaceSnapshot(
-    val version: Int = 1,
+    val backupType: String = "workspace",
+    val version: Int = 2,
     val exportedAtMillis: Long,
+    val ownerProfile: LocalUserProfile? = null,
     val workspace: Workspace,
     val members: List<WorkspaceMember>,
+    val removedMemberIds: List<String> = emptyList(),
     val periods: List<WorkspacePeriod> = emptyList(),
     val categories: List<Category>,
     val paymentMethods: List<PaymentMethod>,
@@ -16,6 +19,19 @@ data class WorkspaceSnapshot(
     val recurringOccurrences: List<RecurringOccurrence>,
     val occurrencePayments: List<OccurrencePayment>,
     val activityLogs: List<ActivityLog>
+)
+
+@Serializable
+data class AccountBackupSnapshot(
+    val backupType: String = "account",
+    val version: Int = 1,
+    val exportedAtMillis: Long,
+    val profile: LocalUserProfile,
+    val themePreferences: AppThemePreferences = AppThemePreferences(),
+    val notificationPreferences: NotificationPreferences = NotificationPreferences(),
+    val workerBaseUrl: String = "",
+    val activeWorkspaceId: String? = null,
+    val workspaces: List<WorkspaceSnapshot>
 )
 
 @Serializable

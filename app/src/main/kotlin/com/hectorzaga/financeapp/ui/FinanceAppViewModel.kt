@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.hectorzaga.financeapp.data.preferences.LocalPreferencesStore
 import com.hectorzaga.financeapp.data.remote.WorkerSyncClient
+import com.hectorzaga.financeapp.domain.model.AccountBackupSnapshot
 import com.hectorzaga.financeapp.domain.model.ActivityLog
 import com.hectorzaga.financeapp.domain.model.AppThemePreferences
 import com.hectorzaga.financeapp.domain.model.ApprovalStatus
@@ -50,7 +51,7 @@ import java.util.UUID
 
 data class FinanceAppUiState(
     val isReady: Boolean = false,
-    val localProfile: LocalUserProfile = LocalUserProfile("", "Administrador"),
+    val localProfile: LocalUserProfile = LocalUserProfile("", "Usuario"),
     val themePreferences: AppThemePreferences = AppThemePreferences(),
     val notificationPreferences: NotificationPreferences = NotificationPreferences(),
     val workerBaseUrl: String = LocalPreferencesStore.DEFAULT_WORKER_URL,
@@ -232,7 +233,19 @@ class FinanceAppViewModel(
     init {
         viewModelScope.launch {
             val profile = preferences.userProfile.value
-            val defaultWs = repository.ensureDefaultWorkspace(profile.userId, profile.displayName)
+            preferences.consumePendingMigratedOldUserId()?.let { oldUserId ->
+                repository.migrateLocalUserId(
+                    oldUserId = oldUserId,
+                    newUserId = profile.userId,
+                    displayName = profile.displayName,
+                    avatarIconKey = profile.avatarIconKey
+                )
+            }
+            val defaultWs = repository.ensureDefaultWorkspace(
+                ownerUserId = profile.userId,
+                ownerName = profile.displayName,
+                ownerAvatarIconKey = profile.avatarIconKey
+            )
             val targetWsId = preferences.activeWorkspaceId.value ?: defaultWs.id.also {
                 preferences.setActiveWorkspaceId(it)
             }
@@ -288,16 +301,22 @@ class FinanceAppViewModel(
                 val lastRev = lastKnownRevisionByRoom[roomCode]
                 if (lastRev == null || remote.revision != lastRev) {
                     val previousMemberIds = state.members.map { it.userId }.toSet()
+                    val removedIds = remote.snapshot.removedMemberIds.toSet()
                     repository.importOrMergeWorkspaceSnapshot(
                         snapshot = remote.snapshot,
                         localUserId = state.localProfile.userId,
                         localDisplayName = state.localProfile.displayName,
+                        localAvatarIconKey = state.localProfile.avatarIconKey,
                         assignedRoleIfJoining = actor.role,
                         remoteInviteCode = roomCode
                     )
                     lastKnownRevisionByRoom[roomCode] = remote.revision
 
-                    val newMembers = remote.snapshot.members.filter { it.userId !in previousMemberIds }
+                    val newMembers = remote.snapshot.members.filter {
+                        it.userId !in previousMemberIds &&
+                            it.userId !in removedIds &&
+                            it.userId != state.localProfile.userId
+                    }
                     if (lastRev != null && newMembers.isNotEmpty()) {
                         val names = newMembers.joinToString(", ") { it.displayName }
                         _messages.tryEmit("Se unió $names al espacio")
@@ -344,10 +363,33 @@ class FinanceAppViewModel(
                 currency = currency,
                 isShared = isShared,
                 ownerUserId = profile.userId,
-                ownerName = profile.displayName
+                ownerName = profile.displayName,
+                ownerAvatarIconKey = profile.avatarIconKey
             )
             preferences.setActiveWorkspaceId(created.id)
             _messages.tryEmit("Espacio \"${created.name}\" creado")
+        }
+    }
+
+    fun deleteWorkspace(workspaceId: String) {
+        val state = uiState.value
+        if (state.workspaces.size <= 1) {
+            _messages.tryEmit("Debes mantener al menos un espacio financiero.")
+            return
+        }
+        val target = state.workspaces.firstOrNull { it.id == workspaceId } ?: return
+        val remaining = state.workspaces.firstOrNull { it.id != workspaceId } ?: return
+        viewModelScope.launch {
+            runCatching {
+                repository.deleteWorkspace(workspaceId)
+                if (state.activeWorkspace?.id == workspaceId) {
+                    preferences.setActiveWorkspaceId(remaining.id)
+                }
+            }.onSuccess {
+                _messages.tryEmit("Espacio \"${target.name}\" eliminado")
+            }.onFailure { err ->
+                _messages.tryEmit("No se pudo eliminar el espacio: ${err.message}")
+            }
         }
     }
 
@@ -381,32 +423,6 @@ class FinanceAppViewModel(
                 actorName = actor.displayName
             )
             scheduleAutoSync()
-        }
-    }
-
-    fun renameMember(targetUserId: String, newName: String) {
-        val trimmed = newName.trim()
-        if (trimmed.isEmpty()) return
-        val state = uiState.value
-        val ws = state.activeWorkspace ?: return
-        val actor = state.activeMember ?: return
-        val isSelf = targetUserId == state.localProfile.userId
-        if (!actor.role.canManageWorkspace && !isSelf) return
-
-        viewModelScope.launch {
-            if (isSelf) {
-                preferences.updateDisplayName(trimmed)
-            }
-            repository.updateMemberDisplayName(
-                workspaceId = ws.id,
-                targetUserId = targetUserId,
-                newDisplayName = trimmed,
-                updateAllWorkspaces = isSelf,
-                actorId = actor.userId,
-                actorName = if (isSelf) trimmed else actor.displayName
-            )
-            scheduleAutoSync()
-            _messages.tryEmit("Nombre actualizado a $trimmed")
         }
     }
 
@@ -889,8 +905,10 @@ class FinanceAppViewModel(
                     snapshot = preview.snapshot,
                     localUserId = profile.userId,
                     localDisplayName = profile.displayName,
+                    localAvatarIconKey = profile.avatarIconKey,
                     assignedRoleIfJoining = preview.assignedRole,
-                    remoteInviteCode = preview.code
+                    remoteInviteCode = preview.code,
+                    isJoiningViaInvite = true
                 )
                 preferences.setActiveWorkspaceId(joinedWs.id)
                 _pendingInvitePreview.value = null
@@ -904,7 +922,8 @@ class FinanceAppViewModel(
                         actorId = profile.userId,
                         actorName = profile.displayName,
                         actorRole = preview.assignedRole,
-                        localSnapshot = updatedSnapshot
+                        localSnapshot = updatedSnapshot,
+                        isJoin = true
                     ).onSuccess { remote ->
                         lastKnownRevisionByRoom[preview.code] = remote.revision
                     }
@@ -954,11 +973,13 @@ class FinanceAppViewModel(
             )
             result.onSuccess { remote ->
                 val previousMemberIds = state.members.map { it.userId }.toSet()
+                val removedIds = remote.snapshot.removedMemberIds.toSet()
                 val lastRev = lastKnownRevisionByRoom[roomCode]
                 repository.importOrMergeWorkspaceSnapshot(
                     snapshot = remote.snapshot,
                     localUserId = state.localProfile.userId,
                     localDisplayName = state.localProfile.displayName,
+                    localAvatarIconKey = state.localProfile.avatarIconKey,
                     assignedRoleIfJoining = actor.role,
                     remoteInviteCode = roomCode
                 )
@@ -966,7 +987,11 @@ class FinanceAppViewModel(
                 if (!silent) {
                     _messages.tryEmit("Espacio sincronizado con el servidor")
                 } else {
-                    val newMembers = remote.snapshot.members.filter { it.userId !in previousMemberIds }
+                    val newMembers = remote.snapshot.members.filter {
+                        it.userId !in previousMemberIds &&
+                            it.userId !in removedIds &&
+                            it.userId != state.localProfile.userId
+                    }
                     if (lastRev != null && newMembers.isNotEmpty()) {
                         val names = newMembers.joinToString(", ") { it.displayName }
                         _messages.tryEmit("Se unió $names al espacio")
@@ -1017,30 +1042,238 @@ class FinanceAppViewModel(
             if (snapshot == null) {
                 _messages.tryEmit("No se pudo exportar el espacio.")
             } else {
-                val encoded = backupJson.encodeToString(snapshot)
+                val cleanSnapshot = snapshot.copy(backupType = "workspace", ownerProfile = null)
+                val encoded = backupJson.encodeToString(cleanSnapshot)
                 onJsonReady(ws.name, encoded)
             }
         }
     }
 
+    fun exportAccountBackup(onJsonReady: (fileLabel: String, jsonText: String) -> Unit) {
+        val state = uiState.value
+        viewModelScope.launch {
+            val snapshots = state.workspaces.mapNotNull { ws ->
+                repository.exportWorkspaceSnapshot(ws.id)?.copy(
+                    backupType = "workspace",
+                    ownerProfile = null
+                )
+            }
+            if (snapshots.isEmpty()) {
+                _messages.tryEmit("No hay espacios para exportar.")
+                return@launch
+            }
+            val accountBackup = AccountBackupSnapshot(
+                backupType = "account",
+                version = 1,
+                exportedAtMillis = System.currentTimeMillis(),
+                profile = state.localProfile,
+                themePreferences = state.themePreferences,
+                notificationPreferences = state.notificationPreferences,
+                workerBaseUrl = state.workerBaseUrl,
+                activeWorkspaceId = state.activeWorkspace?.id,
+                workspaces = snapshots
+            )
+            val encoded = backupJson.encodeToString(accountBackup)
+            onJsonReady(state.localProfile.displayName, encoded)
+        }
+    }
+
     fun importWorkspaceBackupJson(jsonText: String) {
-        val profile = uiState.value.localProfile
+        if (looksLikeAccountBackup(jsonText)) {
+            importAccountBackupJson(jsonText)
+            return
+        }
+        val profile = preferences.userProfile.value
         viewModelScope.launch {
             runCatching {
-                val snapshot = backupJson.decodeFromString<WorkspaceSnapshot>(jsonText)
+                val rawSnapshot = backupJson.decodeFromString<WorkspaceSnapshot>(jsonText)
+                val oldOwnerId = rawSnapshot.ownerProfile?.userId
+                val normalizedSnapshot = if (!oldOwnerId.isNullOrBlank() && oldOwnerId != profile.userId) {
+                    remapSnapshotUserId(
+                        snapshot = rawSnapshot,
+                        oldUserId = oldOwnerId,
+                        newUserId = profile.userId,
+                        newDisplayName = profile.displayName,
+                        newAvatarIconKey = profile.avatarIconKey
+                    )
+                } else {
+                    rawSnapshot
+                }
                 val imported = repository.importOrMergeWorkspaceSnapshot(
-                    snapshot = snapshot,
+                    snapshot = normalizedSnapshot,
                     localUserId = profile.userId,
                     localDisplayName = profile.displayName,
+                    localAvatarIconKey = profile.avatarIconKey,
                     assignedRoleIfJoining = WorkspaceRole.ADMIN,
-                    remoteInviteCode = snapshot.workspace.inviteCode
+                    remoteInviteCode = normalizedSnapshot.workspace.inviteCode
                 )
                 preferences.setActiveWorkspaceId(imported.id)
                 imported
             }.onSuccess { ws ->
-                _messages.tryEmit("Respaldo importado: \"${ws.name}\"")
+                _messages.tryEmit("Espacio importado: \"${ws.name}\"")
             }.onFailure { err ->
                 _messages.tryEmit("Archivo de respaldo inválido: ${err.message}")
+            }
+        }
+    }
+
+    fun importAccountBackupJson(jsonText: String) {
+        if (!looksLikeAccountBackup(jsonText)) {
+            importWorkspaceBackupJson(jsonText)
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val backup = backupJson.decodeFromString<AccountBackupSnapshot>(jsonText)
+                val localUserId = preferences.userProfile.value.userId
+                val restoredName = backup.profile.displayName.trim()
+                val restoredIcon = backup.profile.avatarIconKey.trim().ifEmpty { "person" }
+
+                preferences.updateProfile(restoredName, restoredIcon)
+                preferences.updateThemePreferences { backup.themePreferences }
+                preferences.updateNotificationPreferences { backup.notificationPreferences }
+                if (backup.workerBaseUrl.isNotBlank()) {
+                    preferences.updateWorkerBaseUrl(backup.workerBaseUrl)
+                }
+                onScheduleReminders()
+
+                var firstImportedId: String? = null
+                var importedCount = 0
+                for (wsSnapshot in backup.workspaces) {
+                    val remapped = if (backup.profile.userId.isNotBlank() && backup.profile.userId != localUserId) {
+                        remapSnapshotUserId(
+                            snapshot = wsSnapshot,
+                            oldUserId = backup.profile.userId,
+                            newUserId = localUserId,
+                            newDisplayName = restoredName,
+                            newAvatarIconKey = restoredIcon
+                        )
+                    } else {
+                        wsSnapshot
+                    }
+                    val imported = repository.importOrMergeWorkspaceSnapshot(
+                        snapshot = remapped,
+                        localUserId = localUserId,
+                        localDisplayName = restoredName,
+                        localAvatarIconKey = restoredIcon,
+                        assignedRoleIfJoining = WorkspaceRole.ADMIN,
+                        remoteInviteCode = remapped.workspace.inviteCode
+                    )
+                    if (firstImportedId == null) firstImportedId = imported.id
+                    importedCount += 1
+                }
+
+                val targetActiveId = backup.activeWorkspaceId
+                    ?.takeIf { id -> backup.workspaces.any { it.workspace.id == id } }
+                    ?: firstImportedId
+                if (targetActiveId != null) {
+                    preferences.setActiveWorkspaceId(targetActiveId)
+                }
+                importedCount
+            }.onSuccess { count ->
+                _messages.tryEmit("Cuenta restaurada ($count espacio(s))")
+                syncAllLinkedWorkspaces()
+            }.onFailure { err ->
+                _messages.tryEmit("Respaldo de cuenta inválido: ${err.message}")
+            }
+        }
+    }
+
+    private fun looksLikeAccountBackup(jsonText: String): Boolean {
+        val trimmed = jsonText.trim()
+        return trimmed.contains("\"backupType\"") && trimmed.contains("\"account\"") ||
+            (trimmed.contains("\"workspaces\"") && trimmed.contains("\"profile\""))
+    }
+
+    private fun remapSnapshotUserId(
+        snapshot: WorkspaceSnapshot,
+        oldUserId: String,
+        newUserId: String,
+        newDisplayName: String,
+        newAvatarIconKey: String
+    ): WorkspaceSnapshot {
+        fun mapId(id: String): String = if (id == oldUserId) newUserId else id
+        fun mapNullableId(id: String?): String? = if (id == oldUserId) newUserId else id
+
+        val remappedMembers = snapshot.members
+            .map { m ->
+                if (m.userId == oldUserId) {
+                    m.copy(
+                        userId = newUserId,
+                        displayName = newDisplayName,
+                        avatarIconKey = newAvatarIconKey
+                    )
+                } else {
+                    m
+                }
+            }
+            .associateBy { it.userId }
+            .values
+            .toList()
+
+        return snapshot.copy(
+            workspace = snapshot.workspace.copy(createdBy = mapId(snapshot.workspace.createdBy)),
+            members = remappedMembers,
+            removedMemberIds = snapshot.removedMemberIds.filterNot { it == oldUserId || it == newUserId },
+            transactions = snapshot.transactions.map { tx ->
+                tx.copy(
+                    createdBy = mapId(tx.createdBy),
+                    createdByName = if (tx.createdBy == oldUserId) newDisplayName else tx.createdByName,
+                    reviewedBy = mapNullableId(tx.reviewedBy)
+                )
+            },
+            recurringTemplates = snapshot.recurringTemplates.map { t ->
+                t.copy(
+                    createdBy = mapId(t.createdBy),
+                    responsibleUserId = mapNullableId(t.responsibleUserId)
+                )
+            },
+            recurringOccurrences = snapshot.recurringOccurrences.map { o ->
+                o.copy(responsibleUserId = mapNullableId(o.responsibleUserId))
+            },
+            occurrencePayments = snapshot.occurrencePayments.map { p ->
+                p.copy(createdBy = mapId(p.createdBy))
+            },
+            activityLogs = snapshot.activityLogs.map { l ->
+                l.copy(
+                    actorId = mapId(l.actorId),
+                    actorName = if (l.actorId == oldUserId) newDisplayName else l.actorName
+                )
+            }
+        )
+    }
+
+    private fun syncAllLinkedWorkspaces() {
+        val state = uiState.value
+        val profile = preferences.userProfile.value
+        val baseUrl = state.workerBaseUrl
+        val linkedWorkspaces = state.workspaces.filter { !it.inviteCode.isNullOrBlank() }
+        if (linkedWorkspaces.isEmpty()) return
+
+        viewModelScope.launch {
+            for (ws in linkedWorkspaces) {
+                val roomCode = ws.inviteCode ?: continue
+                val snapshot = repository.exportWorkspaceSnapshot(ws.id) ?: continue
+                val selfRole = snapshot.members.firstOrNull { it.userId == profile.userId }?.role
+                    ?: WorkspaceRole.VIEWER
+                syncClient.syncWorkspace(
+                    baseUrl = baseUrl,
+                    roomCode = roomCode,
+                    actorId = profile.userId,
+                    actorName = profile.displayName,
+                    actorRole = selfRole,
+                    localSnapshot = snapshot
+                ).onSuccess { remote ->
+                    lastKnownRevisionByRoom[roomCode] = remote.revision
+                    repository.importOrMergeWorkspaceSnapshot(
+                        snapshot = remote.snapshot,
+                        localUserId = profile.userId,
+                        localDisplayName = profile.displayName,
+                        localAvatarIconKey = profile.avatarIconKey,
+                        assignedRoleIfJoining = selfRole,
+                        remoteInviteCode = roomCode
+                    )
+                }
             }
         }
     }
@@ -1062,26 +1295,29 @@ class FinanceAppViewModel(
         _recurringDraft.value = draft?.takeIf { it.hasContent() }
     }
 
-    fun updateProfileName(name: String) {
+    fun updateProfile(name: String, avatarIconKey: String) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
-        preferences.updateDisplayName(trimmed)
+        val cleanIcon = avatarIconKey.trim().ifEmpty { "person" }
+        preferences.updateProfile(trimmed, cleanIcon)
         val state = uiState.value
         val ws = state.activeWorkspace
         val localUserId = state.localProfile.userId
-        if (ws != null) {
-            viewModelScope.launch {
-                repository.updateMemberDisplayName(
+        viewModelScope.launch {
+            if (ws != null) {
+                repository.updateMemberProfile(
                     workspaceId = ws.id,
                     targetUserId = localUserId,
                     newDisplayName = trimmed,
+                    newAvatarIconKey = cleanIcon,
                     updateAllWorkspaces = true,
                     actorId = localUserId,
                     actorName = trimmed
                 )
             }
+            syncAllLinkedWorkspaces()
         }
-        _messages.tryEmit("Nombre actualizado")
+        _messages.tryEmit("Perfil actualizado")
     }
 
     fun emitMessage(message: String) {
