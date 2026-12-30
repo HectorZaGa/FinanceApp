@@ -23,7 +23,9 @@ interface WorkspaceSnapshot {
     displayName: string;
     role: string;
     joinedAtMillis: number;
+    avatarIconKey?: string;
   }>;
+  removedMemberIds?: string[];
   categories: Array<{ id: string; [key: string]: unknown }>;
   paymentMethods: Array<{ id: string; [key: string]: unknown }>;
   transactions: Array<{
@@ -280,6 +282,7 @@ export default {
           actorId?: string;
           actorName?: string;
           actorRole?: string;
+          isJoin?: boolean;
           snapshot?: WorkspaceSnapshot;
         } | null;
         if (!body || !body.actorId || !body.snapshot) {
@@ -289,6 +292,7 @@ export default {
           body.actorId,
           body.actorName || "Usuario",
           body.actorRole || "VIEWER",
+          Boolean(body.isJoin),
           body.snapshot
         );
       }
@@ -312,7 +316,7 @@ export class WorkspaceHub extends DurableObject<Env> {
     const now = Date.now();
     const existing = await this.ctx.storage.get<RoomState>(this.STORAGE_KEY);
     const mergedSnapshot = existing
-      ? mergeSnapshots(existing.snapshot, incomingSnapshot, "ADMIN")
+      ? mergeSnapshots(existing.snapshot, incomingSnapshot, hostUserId, "ADMIN", false)
       : incomingSnapshot;
 
     mergedSnapshot.workspace.isShared = true;
@@ -386,6 +390,7 @@ export class WorkspaceHub extends DurableObject<Env> {
     actorId: string,
     actorName: string,
     actorRole: string,
+    isJoin: boolean,
     incomingSnapshot: WorkspaceSnapshot
   ): Promise<Response> {
     const now = Date.now();
@@ -397,8 +402,31 @@ export class WorkspaceHub extends DurableObject<Env> {
     const memberRecord = state.snapshot.members.find((m) => m.userId === actorId);
     const effectiveRole = memberRecord?.role || actorRole;
 
-    // Lector solo consulta (pull), nunca sobrescribe datos del espacio
-    if (effectiveRole === "VIEWER") {
+    // Lector solo consulta (pull), salvo si se está uniendo por primera vez o actualizando su propio perfil
+    if (effectiveRole === "VIEWER" && !isJoin) {
+      const incomingSelf = incomingSnapshot.members.find((m) => m.userId === actorId);
+      if (
+        memberRecord &&
+        incomingSelf &&
+        (memberRecord.displayName !== incomingSelf.displayName ||
+          (memberRecord.avatarIconKey || "person") !== (incomingSelf.avatarIconKey || "person"))
+      ) {
+        memberRecord.displayName = incomingSelf.displayName;
+        memberRecord.avatarIconKey = incomingSelf.avatarIconKey || "person";
+        const updatedState: RoomState = {
+          ...state,
+          revision: state.revision + 1,
+          updatedAtMillis: now,
+        };
+        await this.ctx.storage.put(this.STORAGE_KEY, updatedState);
+        return jsonResponse({
+          ok: true,
+          code: updatedState.code,
+          revision: updatedState.revision,
+          updatedAtMillis: updatedState.updatedAtMillis,
+          snapshot: updatedState.snapshot,
+        });
+      }
       return jsonResponse({
         ok: true,
         code: state.code,
@@ -408,15 +436,19 @@ export class WorkspaceHub extends DurableObject<Env> {
       });
     }
 
-    const merged = mergeSnapshots(state.snapshot, incomingSnapshot, effectiveRole);
-    // Asegurar que el actor figure en la lista de miembros
-    if (!merged.members.some((m) => m.userId === actorId)) {
+    const merged = mergeSnapshots(state.snapshot, incomingSnapshot, actorId, effectiveRole, isJoin);
+    const removedSet = new Set(merged.removedMemberIds || []);
+    const incomingSelf = incomingSnapshot.members.find((m) => m.userId === actorId);
+
+    // Asegurar que el actor figure en la lista de miembros si no fue eliminado (o si se está uniendo explícitamente)
+    if (!removedSet.has(actorId) && !merged.members.some((m) => m.userId === actorId)) {
       merged.members.push({
         workspaceId: merged.workspace.id,
         userId: actorId,
-        displayName: actorName,
+        displayName: incomingSelf?.displayName || actorName,
         role: effectiveRole,
         joinedAtMillis: now,
+        avatarIconKey: incomingSelf?.avatarIconKey || "person",
       });
     }
     merged.exportedAtMillis = now;
@@ -464,7 +496,9 @@ function mergeByIdWithTimestamp<T extends { id: string; updatedAtMillis?: number
 function mergeSnapshots(
   base: WorkspaceSnapshot,
   incoming: WorkspaceSnapshot,
-  actorRole: string
+  actorId: string,
+  actorRole: string,
+  isJoin: boolean
 ): WorkspaceSnapshot {
   const isAdmin = actorRole === "ADMIN";
 
@@ -473,11 +507,49 @@ function mergeSnapshots(
       ? { ...incoming.workspace, isShared: true, inviteCode: base.workspace.inviteCode ?? incoming.workspace.inviteCode }
       : base.workspace;
 
-  // Miembros: solo Admin puede cambiar roles; nuevos miembros se agregan por userId
-  const memberMap = new Map(base.members.map((m) => [m.userId, m]));
+  // Tombstones de miembros eliminados: solo un Admin puede agregar eliminaciones;
+  // si un usuario se une explícitamente por invitación (isJoin), se reactiva.
+  const removedSet = new Set<string>(base.removedMemberIds || []);
+  if (isAdmin) {
+    for (const removedId of incoming.removedMemberIds || []) {
+      if (removedId) removedSet.add(removedId);
+    }
+    // También respetar logs recientes de eliminación de miembro si el miembro ya no viene en incoming
+    const incomingMemberIds = new Set(incoming.members.map((m) => m.userId));
+    for (const log of incoming.activityLogs || []) {
+      const entityType = String((log as Record<string, unknown>).entityType || "");
+      const action = String((log as Record<string, unknown>).action || "");
+      const entityId = String((log as Record<string, unknown>).entityId || "");
+      if (entityType === "member" && action === "removed" && entityId && !incomingMemberIds.has(entityId)) {
+        removedSet.add(entityId);
+      }
+    }
+  }
+  if (isJoin && actorId) {
+    removedSet.delete(actorId);
+  }
+
+  // Miembros:
+  // - Cada usuario es dueño de su propio displayName y avatarIconKey.
+  // - Solo Admin puede cambiar roles o eliminar miembros.
+  const memberMap = new Map(
+    base.members
+      .filter((m) => !removedSet.has(m.userId))
+      .map((m) => [m.userId, { ...m }])
+  );
   for (const m of incoming.members) {
-    if (!memberMap.has(m.userId) || isAdmin) {
-      memberMap.set(m.userId, m);
+    if (removedSet.has(m.userId)) continue;
+    const prev = memberMap.get(m.userId);
+    if (!prev) {
+      memberMap.set(m.userId, { ...m });
+    } else {
+      const isSelf = m.userId === actorId;
+      memberMap.set(m.userId, {
+        ...prev,
+        displayName: isSelf ? m.displayName : prev.displayName,
+        avatarIconKey: isSelf ? (m.avatarIconKey || prev.avatarIconKey || "person") : (prev.avatarIconKey || m.avatarIconKey || "person"),
+        role: isAdmin ? m.role : prev.role,
+      });
     }
   }
 
@@ -529,6 +601,7 @@ function mergeSnapshots(
     exportedAtMillis: Math.max(base.exportedAtMillis, incoming.exportedAtMillis),
     workspace,
     members: Array.from(memberMap.values()),
+    removedMemberIds: Array.from(removedSet),
     categories,
     paymentMethods,
     transactions,

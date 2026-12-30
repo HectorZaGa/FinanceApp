@@ -1,6 +1,9 @@
 package com.hectorzaga.financeapp.data.preferences
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import com.hectorzaga.financeapp.domain.model.AppThemePreferences
 import com.hectorzaga.financeapp.domain.model.LocalUserProfile
 import com.hectorzaga.financeapp.domain.model.NotificationPreferences
@@ -14,7 +17,11 @@ import java.util.UUID
 
 class LocalPreferencesStore(context: Context) {
 
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    @Volatile
+    private var migratedFromOldUserId: String? = null
 
     private val _userProfile = MutableStateFlow(loadOrCreateProfile())
     val userProfile: StateFlow<LocalUserProfile> = _userProfile.asStateFlow()
@@ -37,14 +44,66 @@ class LocalPreferencesStore(context: Context) {
     )
     val workerBaseUrl: StateFlow<String> = _workerBaseUrl.asStateFlow()
 
-    private fun loadOrCreateProfile(): LocalUserProfile {
-        val existingId = prefs.getString(KEY_USER_ID, null)
-        val userId = existingId ?: UUID.randomUUID().toString().also {
-            prefs.edit().putString(KEY_USER_ID, it).apply()
+    fun consumePendingMigratedOldUserId(): String? {
+        val old = migratedFromOldUserId
+        migratedFromOldUserId = null
+        return old
+    }
+
+    @SuppressLint("HardwareIds")
+    private fun deriveStableDeviceUuid(): String? {
+        val androidId = runCatching {
+            Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() && it != "9774d56d682e549c" }
+        return androidId?.let {
+            UUID.nameUUIDFromBytes("financeapp-device:$it".toByteArray(Charsets.UTF_8)).toString()
         }
-        val displayName = prefs.getString(KEY_DISPLAY_NAME, null)?.takeIf { it.isNotBlank() }
-            ?: "Administrador"
-        return LocalUserProfile(userId = userId, displayName = displayName)
+    }
+
+    private fun resolveDefaultDeviceName(): String {
+        val candidates = listOfNotNull(
+            runCatching {
+                Settings.Global.getString(appContext.contentResolver, Settings.Global.DEVICE_NAME)
+            }.getOrNull(),
+            runCatching {
+                Settings.Secure.getString(appContext.contentResolver, "bluetooth_name")
+            }.getOrNull(),
+            Build.MODEL?.takeIf { it.isNotBlank() }
+        )
+        return candidates
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+            ?.take(32)
+            ?: "Usuario"
+    }
+
+    private fun loadOrCreateProfile(): LocalUserProfile {
+        val existingId = prefs.getString(KEY_USER_ID, null)?.takeIf { it.isNotBlank() }
+        val stableDeviceId = deriveStableDeviceUuid()
+        val userId = if (stableDeviceId != null) {
+            if (existingId != null && existingId != stableDeviceId) {
+                migratedFromOldUserId = existingId
+            }
+            if (existingId != stableDeviceId) {
+                prefs.edit().putString(KEY_USER_ID, stableDeviceId).apply()
+            }
+            stableDeviceId
+        } else {
+            existingId ?: UUID.randomUUID().toString().also {
+                prefs.edit().putString(KEY_USER_ID, it).apply()
+            }
+        }
+        val savedName = prefs.getString(KEY_DISPLAY_NAME, null)?.takeIf { it.isNotBlank() }
+        val displayName = savedName ?: resolveDefaultDeviceName().also {
+            prefs.edit().putString(KEY_DISPLAY_NAME, it).apply()
+        }
+        val avatarIconKey = prefs.getString(KEY_AVATAR_ICON, null)?.takeIf { it.isNotBlank() }
+            ?: "person"
+        return LocalUserProfile(
+            userId = userId,
+            displayName = displayName,
+            avatarIconKey = avatarIconKey
+        )
     }
 
     private fun loadThemePreferences(): AppThemePreferences {
@@ -75,9 +134,20 @@ class LocalPreferencesStore(context: Context) {
     }
 
     fun updateDisplayName(newName: String) {
-        val trimmed = newName.trim().ifEmpty { "Administrador" }
-        prefs.edit().putString(KEY_DISPLAY_NAME, trimmed).apply()
-        _userProfile.value = _userProfile.value.copy(displayName = trimmed)
+        updateProfile(newName = newName, newAvatarIconKey = _userProfile.value.avatarIconKey)
+    }
+
+    fun updateProfile(newName: String, newAvatarIconKey: String) {
+        val trimmed = newName.trim().ifEmpty { resolveDefaultDeviceName() }
+        val icon = newAvatarIconKey.trim().ifEmpty { "person" }
+        prefs.edit()
+            .putString(KEY_DISPLAY_NAME, trimmed)
+            .putString(KEY_AVATAR_ICON, icon)
+            .apply()
+        _userProfile.value = _userProfile.value.copy(
+            displayName = trimmed,
+            avatarIconKey = icon
+        )
     }
 
     fun updateThemePreferences(transform: (AppThemePreferences) -> AppThemePreferences) {
@@ -130,6 +200,7 @@ class LocalPreferencesStore(context: Context) {
         private const val PREFS_NAME = "finance_app_prefs"
         private const val KEY_USER_ID = "local_user_id"
         private const val KEY_DISPLAY_NAME = "local_display_name"
+        private const val KEY_AVATAR_ICON = "local_avatar_icon"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_PURE_BLACK = "pure_black_background"
         private const val KEY_DYNAMIC_COLORS = "dynamic_colors"

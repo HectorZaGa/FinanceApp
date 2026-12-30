@@ -19,9 +19,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -114,7 +116,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onUpdateThemePrefs: ((AppThemePreferences) -> AppThemePreferences) -> Unit,
     onUpdateNotificationPrefs: ((NotificationPreferences) -> NotificationPreferences) -> Unit,
-    onSaveProfileName: (String) -> Unit,
+    onSaveProfile: (name: String, avatarIconKey: String) -> Unit,
     onCreateCategory: (name: String, desc: String, iconKey: String, colorHex: String, type: TransactionType) -> Unit,
     onUpdateCategory: (id: String, name: String, desc: String, iconKey: String, colorHex: String) -> Unit,
     onToggleCategoryActive: (id: String, isActive: Boolean) -> Unit,
@@ -125,8 +127,10 @@ fun SettingsScreen(
     onDeletePaymentMethodIfUnused: (id: String) -> Unit,
     onSaveWorkerUrl: (String) -> Unit,
     onTestWorkerConnection: () -> Unit,
-    onExportBackup: ((String, String) -> Unit) -> Unit,
-    onImportBackupJson: (String) -> Unit,
+    onExportWorkspaceBackup: ((String, String) -> Unit) -> Unit,
+    onImportWorkspaceBackupJson: (String) -> Unit,
+    onExportAccountBackup: ((String, String) -> Unit) -> Unit,
+    onImportAccountBackupJson: (String) -> Unit,
     onEmitMessage: (String) -> Unit,
     updateState: AppUpdateUiState = AppUpdateUiState(),
     onCheckUpdatesClick: () -> Unit = {},
@@ -207,9 +211,11 @@ fun SettingsScreen(
                 SettingsSection.PROFILE_BACKUP -> ProfileAndBackupView(
                     uiState = uiState,
                     onBackClick = { currentSection = SettingsSection.MAIN },
-                    onSaveProfileName = onSaveProfileName,
-                    onExportBackup = onExportBackup,
-                    onImportBackupJson = onImportBackupJson,
+                    onSaveProfile = onSaveProfile,
+                    onExportWorkspaceBackup = onExportWorkspaceBackup,
+                    onImportWorkspaceBackupJson = onImportWorkspaceBackupJson,
+                    onExportAccountBackup = onExportAccountBackup,
+                    onImportAccountBackupJson = onImportAccountBackupJson,
                     onEmitMessage = onEmitMessage
                 )
 
@@ -461,15 +467,21 @@ private fun MainSettingsMenu(
 private fun ProfileAndBackupView(
     uiState: FinanceAppUiState,
     onBackClick: () -> Unit,
-    onSaveProfileName: (String) -> Unit,
-    onExportBackup: ((String, String) -> Unit) -> Unit,
-    onImportBackupJson: (String) -> Unit,
+    onSaveProfile: (name: String, avatarIconKey: String) -> Unit,
+    onExportWorkspaceBackup: ((String, String) -> Unit) -> Unit,
+    onImportWorkspaceBackupJson: (String) -> Unit,
+    onExportAccountBackup: ((String, String) -> Unit) -> Unit,
+    onImportAccountBackupJson: (String) -> Unit,
     onEmitMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     var nameInput by remember(uiState.localProfile.displayName) {
         mutableStateOf(uiState.localProfile.displayName)
     }
+    var selectedIconKey by remember(uiState.localProfile.avatarIconKey) {
+        mutableStateOf(uiState.localProfile.avatarIconKey)
+    }
+    var importTargetAccount by remember { mutableStateOf(false) }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -479,7 +491,11 @@ private fun ProfileAndBackupView(
             context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
         }.onSuccess { text ->
             if (!text.isNullOrBlank()) {
-                onImportBackupJson(text)
+                if (importTargetAccount) {
+                    onImportAccountBackupJson(text)
+                } else {
+                    onImportWorkspaceBackupJson(text)
+                }
             } else {
                 onEmitMessage("El archivo seleccionado está vacío.")
             }
@@ -487,6 +503,37 @@ private fun ProfileAndBackupView(
             onEmitMessage("No se pudo leer el archivo: ${err.message}")
         }
     }
+
+    fun shareJsonBackup(fileName: String, subject: String, jsonText: String) {
+        runCatching {
+            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val file = File(dir, fileName)
+            file.writeText(jsonText, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(intent, "Guardar respaldo JSON").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        }.onFailure { err ->
+            onEmitMessage("Error al exportar respaldo: ${err.message}")
+        }
+    }
+
+    val hasProfileChanges = nameInput.trim().isNotEmpty() && (
+        nameInput.trim() != uiState.localProfile.displayName ||
+            selectedIconKey != uiState.localProfile.avatarIconKey
+        )
+    val activeWorkspaceName = uiState.activeWorkspace?.name ?: "Espacio activo"
 
     Column(
         modifier = Modifier
@@ -511,10 +558,44 @@ private fun ProfileAndBackupView(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(FinanceTheme.colors.accentSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = CategoryIconHelper.profileIconFor(selectedIconKey),
+                                contentDescription = null,
+                                tint = FinanceTheme.colors.accentContent,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Tu identidad en este teléfono",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                            Text(
+                                text = "UUID: ${uiState.localProfile.userId.take(12)}…",
+                                style = MonoSmall,
+                                color = FinanceTheme.colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
                     Text(
-                        text = "Nombre visible en este dispositivo",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = FinanceTheme.colors.textPrimary
+                        text = "Nombre visible",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = FinanceTheme.colors.textMuted
                     )
                     OutlinedTextField(
                         value = nameInput,
@@ -524,21 +605,63 @@ private fun ProfileAndBackupView(
                         colors = FinanceTheme.outlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    Text(
+                        text = "Ícono visible",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CategoryIconHelper.profileIcons.forEach { (key, vector) ->
+                            val isSelected = selectedIconKey == key
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelected) FinanceTheme.colors.accent
+                                        else FinanceTheme.colors.surfaceElevated
+                                    )
+                                    .clickable { selectedIconKey = key },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = vector,
+                                    contentDescription = key,
+                                    tint = if (isSelected) FinanceTheme.colors.onAccent else FinanceTheme.colors.textMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Al guardar, tu nombre e ícono se sincronizan automáticamente en tus espacios compartidos.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FinanceTheme.colors.textMuted
+                    )
+
                     Button(
-                        onClick = { onSaveProfileName(nameInput) },
-                        enabled = nameInput.trim().isNotEmpty() && nameInput.trim() != uiState.localProfile.displayName,
+                        onClick = { onSaveProfile(nameInput, selectedIconKey) },
+                        enabled = hasProfileChanges,
                         colors = FinanceTheme.filledButtonColors(),
                         border = FinanceTheme.filledButtonBorder(),
-                        shape = FinanceTheme.inputShape
+                        shape = FinanceTheme.inputShape,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Guardar nombre")
+                        Text("Guardar perfil", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsSectionHeader(title = "RESPALDO LOCAL (JSON)")
+            SettingsSectionHeader(title = "RESPALDO DEL ESPACIO ACTIVO (JSON)")
             Surface(
                 color = FinanceTheme.colors.surfaceCard,
                 shape = RoundedCornerShape(16.dp),
@@ -550,64 +673,129 @@ private fun ProfileAndBackupView(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Copia de seguridad del espacio activo",
+                        text = "Respaldo local del espacio activo ($activeWorkspaceName)",
                         style = MaterialTheme.typography.titleSmall,
                         color = FinanceTheme.colors.textPrimary
                     )
                     Text(
-                        text = "Exporta tus movimientos, períodos, categorías y gastos fijos en un archivo .json o restaura uno previo.",
+                        text = "Exporta o restaura únicamente los movimientos, períodos, categorías y fijos de \"$activeWorkspaceName\" sin alterar tu perfil ni tus preferencias.",
                         style = MaterialTheme.typography.bodySmall,
                         color = FinanceTheme.colors.textMuted
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
                             onClick = {
-                                onExportBackup { wsName, jsonText ->
-                                    runCatching {
-                                        val safeName = wsName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24)
-                                        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-                                        val file = File(dir, "FinanceApp_Backup_$safeName.json")
-                                        file.writeText(jsonText, Charsets.UTF_8)
-                                        val uri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            file
-                                        )
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "application/json"
-                                            putExtra(Intent.EXTRA_STREAM, uri)
-                                            putExtra(Intent.EXTRA_SUBJECT, "Respaldo FinanceApp - $wsName")
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        val chooser = Intent.createChooser(intent, "Guardar respaldo JSON").apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(chooser)
-                                    }.onFailure { err ->
-                                        onEmitMessage("Error al exportar respaldo: ${err.message}")
-                                    }
+                                onExportWorkspaceBackup { wsName, jsonText ->
+                                    val safeName = wsName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24)
+                                    shareJsonBackup(
+                                        fileName = "FinanceApp_Espacio_$safeName.json",
+                                        subject = "Respaldo Espacio FinanceApp - $wsName",
+                                        jsonText = jsonText
+                                    )
                                 }
                             },
                             colors = FinanceTheme.filledButtonColors(),
                             border = FinanceTheme.filledButtonBorder(),
                             shape = FinanceTheme.inputShape,
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
                         ) {
                             Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Exportar")
+                            Text("Exportar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
-                            onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                            onClick = {
+                                importTargetAccount = false
+                                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
                             shape = FinanceTheme.inputShape,
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
                         ) {
                             Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Importar")
+                            Text("Importar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader(title = "RESPALDO DE CUENTA COMPLETA (JSON)")
+            Surface(
+                color = FinanceTheme.colors.surfaceCard,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Respaldo local de cuenta (${uiState.workspaces.size} espacio(s))",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    Text(
+                        text = "Guarda o restaura tu perfil (nombre, ícono y UUID), tema, notificaciones y todos tus espacios sin duplicar tu usuario.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                onExportAccountBackup { label, jsonText ->
+                                    val safeName = label.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24)
+                                    shareJsonBackup(
+                                        fileName = "FinanceApp_Cuenta_$safeName.json",
+                                        subject = "Respaldo Completo Cuenta FinanceApp - $label",
+                                        jsonText = jsonText
+                                    )
+                                }
+                            },
+                            colors = FinanceTheme.filledButtonColors(),
+                            border = FinanceTheme.filledButtonBorder(),
+                            shape = FinanceTheme.inputShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Exportar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                importTargetAccount = true
+                                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            },
+                            shape = FinanceTheme.inputShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        ) {
+                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Importar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

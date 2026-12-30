@@ -19,23 +19,30 @@ import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -50,8 +57,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -59,6 +66,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -85,6 +93,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hectorzaga.financeapp.data.remote.WorkerSyncClient
@@ -210,10 +223,18 @@ class MainActivity : ComponentActivity() {
                 baseContext.createConfigurationContext(cfg)
             }
             val localizedConfig = remember(localizedContext) { localizedContext.resources.configuration }
+            val currentDensity = LocalDensity.current
+            val safeDensity = remember(currentDensity) {
+                Density(
+                    density = currentDensity.density,
+                    fontScale = currentDensity.fontScale.coerceIn(0.85f, 1.20f)
+                )
+            }
 
             CompositionLocalProvider(
                 LocalConfiguration provides localizedConfig,
                 LocalContext provides localizedContext,
+                LocalDensity provides safeDensity,
                 LocalActivityResultRegistryOwner provides this@MainActivity,
                 LocalOnBackPressedDispatcherOwner provides this@MainActivity
             ) {
@@ -436,7 +457,7 @@ private fun FinanceAppRoot(
                             onSelectWorkspace = viewModel::selectWorkspace,
                             onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
                             onRenameWorkspace = viewModel::renameActiveWorkspace,
-                            onRenameMember = viewModel::renameMember,
+                            onDeleteWorkspace = viewModel::deleteWorkspace,
                             onUpdateMemberRole = viewModel::updateMemberRole,
                             onRemoveMember = viewModel::removeMember,
                             onSwitchActiveActor = viewModel::switchActiveActor,
@@ -461,7 +482,7 @@ private fun FinanceAppRoot(
                     onBack = { showSettings = false },
                     onUpdateThemePrefs = viewModel::updateThemePreferences,
                     onUpdateNotificationPrefs = viewModel::updateNotificationPreferences,
-                    onSaveProfileName = viewModel::updateProfileName,
+                    onSaveProfile = viewModel::updateProfile,
                     onCreateCategory = viewModel::createCategory,
                     onUpdateCategory = viewModel::updateCategory,
                     onToggleCategoryActive = viewModel::toggleCategoryActive,
@@ -472,8 +493,10 @@ private fun FinanceAppRoot(
                     onDeletePaymentMethodIfUnused = viewModel::deletePaymentMethodIfUnused,
                     onSaveWorkerUrl = viewModel::updateWorkerBaseUrl,
                     onTestWorkerConnection = viewModel::testWorkerConnection,
-                    onExportBackup = viewModel::exportActiveWorkspaceBackup,
-                    onImportBackupJson = viewModel::importWorkspaceBackupJson,
+                    onExportWorkspaceBackup = viewModel::exportActiveWorkspaceBackup,
+                    onImportWorkspaceBackupJson = viewModel::importWorkspaceBackupJson,
+                    onExportAccountBackup = viewModel::exportAccountBackup,
+                    onImportAccountBackupJson = viewModel::importAccountBackupJson,
                     onEmitMessage = viewModel::emitMessage,
                     updateState = updateState,
                     onCheckUpdatesClick = {
@@ -610,62 +633,215 @@ private fun FinanceAppRoot(
     }
 
     uiState.pendingInvitePreview?.let { preview ->
-        val roleDesc = when (preview.assignedRole) {
-            WorkspaceRole.ADMIN -> "Admin (control total y aprobaciones)"
-            WorkspaceRole.EDITOR -> "Editor (requiere aprobación de Admin)"
-            WorkspaceRole.VIEWER -> "Lector (solo consulta)"
+        val inviteSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val (roleLabel, roleDesc, roleColor, roleBg) = when (preview.assignedRole) {
+            WorkspaceRole.ADMIN -> Quadruple(
+                "Admin",
+                "Control total del espacio, miembros y aprobaciones.",
+                FinanceTheme.colors.accentContent,
+                FinanceTheme.colors.accentSoft
+            )
+            WorkspaceRole.EDITOR -> Quadruple(
+                "Editor",
+                "Registra movimientos y pagos sujetos a aprobación de Admin.",
+                FinanceTheme.colors.pending,
+                FinanceTheme.colors.pendingSoft
+            )
+            WorkspaceRole.VIEWER -> Quadruple(
+                "Lector",
+                "Solo consulta movimientos, fijos y estadísticas.",
+                FinanceTheme.colors.textMuted,
+                FinanceTheme.colors.surfaceCard
+            )
         }
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = viewModel::dismissPendingInvite,
+            sheetState = inviteSheetState,
             containerColor = FinanceTheme.colors.surfaceCard,
-            title = {
-                Text(
-                    text = "Unirse a \"${preview.workspaceName}\"",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = FinanceTheme.colors.textPrimary
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Invitado por: ${preview.hostDisplayName}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FinanceTheme.colors.textPrimary
-                    )
-                    Text(
-                        text = "Moneda fija: ${preview.currency.displayName}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FinanceTheme.colors.textMuted
-                    )
-                    Text(
-                        text = "Rol asignado: $roleDesc",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = FinanceTheme.colors.accentContent
-                    )
-                    Text(
-                        text = "Código de sala: ${preview.code}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FinanceTheme.colors.textMuted
-                    )
+            tonalElevation = 0.dp,
+            modifier = Modifier.statusBarsPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(FinanceTheme.colors.accentSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = FinanceTheme.colors.accentContent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Unirse a \"${preview.workspaceName}\"",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = FinanceTheme.colors.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Invitación remota lista para vincular",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = FinanceTheme.colors.textMuted
+                        )
+                    }
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.confirmJoinPendingInvite()
-                        selectedTabIndex = MainTab.DASHBOARD.ordinal
-                    },
-                    colors = FinanceTheme.filledButtonColors(),
-                    border = FinanceTheme.filledButtonBorder(),
-                    shape = FinanceTheme.inputShape
-                ) { Text("Unirme al espacio") }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = viewModel::dismissPendingInvite,
-                    shape = FinanceTheme.inputShape
-                ) { Text("Cancelar") }
+
+                Surface(
+                    color = FinanceTheme.colors.surfaceElevated,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        InviteDetailRow(
+                            label = "Invitado por",
+                            value = preview.hostDisplayName
+                        )
+                        HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+                        InviteDetailRow(
+                            label = "Moneda fija",
+                            value = preview.currency.displayName
+                        )
+                        HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Rol asignado",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = FinanceTheme.colors.textMuted
+                                )
+                                StatusPill(
+                                    text = roleLabel,
+                                    textColor = roleColor,
+                                    backgroundColor = roleBg
+                                )
+                            }
+                            Text(
+                                text = roleDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                        }
+                        HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Código de sala",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                            Text(
+                                text = preview.code,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = viewModel::dismissPendingInvite,
+                        shape = FinanceTheme.inputShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        Text(
+                            text = "Cancelar",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            viewModel.confirmJoinPendingInvite()
+                            selectedTabIndex = MainTab.DASHBOARD.ordinal
+                        },
+                        colors = FinanceTheme.filledButtonColors(),
+                        border = FinanceTheme.filledButtonBorder(),
+                        shape = FinanceTheme.inputShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .fillMaxHeight()
+                    ) {
+                        Text(
+                            text = "Unirme",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
+        }
+    }
+}
+
+private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
+private fun InviteDetailRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = FinanceTheme.colors.textMuted
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = FinanceTheme.colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -688,6 +864,7 @@ private fun FinanceTopBar(
     ) {
         Row(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .clip(RoundedCornerShape(12.dp))
                 .background(FinanceTheme.colors.surfaceCard)
                 .clickable(onClick = onOpenWorkspacePicker)
@@ -695,11 +872,13 @@ private fun FinanceTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
                     text = uiState.activeWorkspace?.name ?: "FinanceApp",
                     style = MaterialTheme.typography.titleMedium,
-                    color = FinanceTheme.colors.textPrimary
+                    color = FinanceTheme.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 val roleText = when (uiState.activeMember?.role) {
                     WorkspaceRole.ADMIN -> "Admin"
@@ -712,7 +891,9 @@ private fun FinanceTopBar(
                     Text(
                         text = "$currencySymbol · $roleText (${uiState.activeMember?.displayName.orEmpty()})",
                         style = MaterialTheme.typography.labelMedium,
-                        color = FinanceTheme.colors.textMuted
+                        color = FinanceTheme.colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -729,44 +910,46 @@ private fun FinanceTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (isLinkedRemote) {
-                IconButton(
+                Surface(
                     onClick = onQuickSync,
                     enabled = !uiState.isSyncBusy,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(FinanceTheme.colors.surfaceCard)
+                    color = FinanceTheme.colors.surfaceCard,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(42.dp)
                 ) {
-                    if (uiState.isSyncBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = FinanceTheme.colors.accentContent
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Sync,
-                            contentDescription = "Sincronizar espacio",
-                            tint = FinanceTheme.colors.accentContent,
-                            modifier = Modifier.size(21.dp)
-                        )
+                    Box(contentAlignment = Alignment.Center) {
+                        if (uiState.isSyncBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = FinanceTheme.colors.accentContent
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = "Sincronizar espacio",
+                                tint = FinanceTheme.colors.accentContent,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            IconButton(
+            Surface(
                 onClick = onOpenSettings,
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(FinanceTheme.colors.surfaceCard)
+                color = FinanceTheme.colors.surfaceCard,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.size(42.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Configuración",
-                    tint = FinanceTheme.colors.textPrimary,
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Configuración",
+                        tint = FinanceTheme.colors.textPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }

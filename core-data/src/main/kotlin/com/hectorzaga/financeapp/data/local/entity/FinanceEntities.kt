@@ -35,7 +35,8 @@ data class WorkspaceMemberEntity(
     val userId: String,
     val displayName: String,
     val role: String,
-    val joinedAtMillis: Long
+    val joinedAtMillis: Long,
+    val avatarIconKey: String = "person"
 )
 
 @Entity(

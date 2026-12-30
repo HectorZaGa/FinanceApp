@@ -29,17 +29,24 @@ interface FinanceRepository {
     fun observeOccurrencePayments(workspaceId: String): Flow<List<OccurrencePayment>>
     fun observeActivityLogs(workspaceId: String, limit: Int = 30): Flow<List<ActivityLog>>
 
-    suspend fun ensureDefaultWorkspace(ownerUserId: String, ownerName: String): Workspace
+    suspend fun ensureDefaultWorkspace(
+        ownerUserId: String,
+        ownerName: String,
+        ownerAvatarIconKey: String = "person"
+    ): Workspace
 
     suspend fun createWorkspace(
         name: String,
         currency: CurrencyCode,
         isShared: Boolean,
         ownerUserId: String,
-        ownerName: String
+        ownerName: String,
+        ownerAvatarIconKey: String = "person"
     ): Workspace
 
     suspend fun renameWorkspace(workspaceId: String, newName: String, actorId: String, actorName: String)
+
+    suspend fun deleteWorkspace(workspaceId: String)
 
     // Períodos mensuales activos
     suspend fun createWorkspacePeriod(
@@ -73,13 +80,21 @@ interface FinanceRepository {
         actorName: String
     )
 
-    suspend fun updateMemberDisplayName(
+    suspend fun updateMemberProfile(
         workspaceId: String,
         targetUserId: String,
         newDisplayName: String,
+        newAvatarIconKey: String,
         updateAllWorkspaces: Boolean,
         actorId: String,
         actorName: String
+    )
+
+    suspend fun migrateLocalUserId(
+        oldUserId: String,
+        newUserId: String,
+        displayName: String,
+        avatarIconKey: String
     )
 
     suspend fun removeMember(
@@ -294,7 +309,9 @@ interface FinanceRepository {
         snapshot: WorkspaceSnapshot,
         localUserId: String,
         localDisplayName: String,
+        localAvatarIconKey: String = "person",
         assignedRoleIfJoining: WorkspaceRole? = null,
-        remoteInviteCode: String? = null
+        remoteInviteCode: String? = null,
+        isJoiningViaInvite: Boolean = false
     ): Workspace
 }

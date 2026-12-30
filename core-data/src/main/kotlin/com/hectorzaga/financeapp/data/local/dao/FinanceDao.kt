@@ -44,6 +44,36 @@ interface FinanceDao {
     @Query("UPDATE workspaces SET isShared = 1, inviteCode = :inviteCode, updatedAtMillis = :updatedAt WHERE id = :workspaceId")
     suspend fun updateWorkspaceInviteCode(workspaceId: String, inviteCode: String, updatedAt: Long)
 
+    @Query("DELETE FROM occurrence_payments WHERE workspaceId = :workspaceId")
+    suspend fun deleteOccurrencePaymentsByWorkspace(workspaceId: String)
+
+    @Query("DELETE FROM transactions WHERE workspaceId = :workspaceId")
+    suspend fun deleteTransactionsByWorkspace(workspaceId: String)
+
+    @Query("DELETE FROM recurring_occurrences WHERE workspaceId = :workspaceId")
+    suspend fun deleteRecurringOccurrencesByWorkspace(workspaceId: String)
+
+    @Query("DELETE FROM recurring_templates WHERE workspaceId = :workspaceId")
+    suspend fun deleteRecurringTemplatesByWorkspace(workspaceId: String)
+
+    @Query("DELETE FROM categories WHERE workspaceId = :workspaceId")
+    suspend fun deleteCategoriesByWorkspace(workspaceId: String)
+
+    @Query("DELETE FROM payment_methods WHERE workspaceId = :workspaceId")
+    suspend fun deletePaymentMethodsByWorkspace(workspaceId: String)
+
+    @Query("DELETE FROM workspace_periods WHERE workspaceId = :workspaceId")
+    suspend fun deleteWorkspacePeriodsByWorkspace(workspaceId: String)
+
+    @Query("DELETE FROM activity_logs WHERE workspaceId = :workspaceId")
+    suspend fun deleteActivityLogsByWorkspace(workspaceId: String)
+
+    @Query("DELETE FROM workspace_members WHERE workspaceId = :workspaceId")
+    suspend fun deleteMembersByWorkspace(workspaceId: String)
+
+    @Query("DELETE FROM workspaces WHERE id = :workspaceId")
+    suspend fun deleteWorkspaceById(workspaceId: String)
+
     // Members
     @Query("SELECT * FROM workspace_members WHERE workspaceId = :workspaceId ORDER BY joinedAtMillis ASC")
     fun observeMembers(workspaceId: String): Flow<List<WorkspaceMemberEntity>>
@@ -57,17 +87,48 @@ interface FinanceDao {
     @Query("UPDATE workspace_members SET role = :newRole WHERE workspaceId = :workspaceId AND userId = :userId")
     suspend fun updateMemberRole(workspaceId: String, userId: String, newRole: String)
 
-    @Query("UPDATE workspace_members SET displayName = :displayName WHERE workspaceId = :workspaceId AND userId = :userId")
-    suspend fun updateMemberDisplayName(workspaceId: String, userId: String, displayName: String)
+    @Query("UPDATE workspace_members SET displayName = :displayName, avatarIconKey = :avatarIconKey WHERE workspaceId = :workspaceId AND userId = :userId")
+    suspend fun updateMemberProfile(workspaceId: String, userId: String, displayName: String, avatarIconKey: String)
 
-    @Query("UPDATE workspace_members SET displayName = :displayName WHERE userId = :userId")
-    suspend fun updateMemberDisplayNameAcrossWorkspaces(userId: String, displayName: String)
+    @Query("UPDATE workspace_members SET displayName = :displayName, avatarIconKey = :avatarIconKey WHERE userId = :userId")
+    suspend fun updateMemberProfileAcrossWorkspaces(userId: String, displayName: String, avatarIconKey: String)
 
     @Query("UPDATE transactions SET createdByName = :displayName WHERE createdBy = :userId")
     suspend fun updateTransactionsCreatedByName(userId: String, displayName: String)
 
     @Query("DELETE FROM workspace_members WHERE workspaceId = :workspaceId AND userId = :userId")
     suspend fun deleteMember(workspaceId: String, userId: String)
+
+    @Query("SELECT * FROM activity_logs WHERE workspaceId = :workspaceId AND entityType = 'member' AND action = 'removed'")
+    suspend fun getMemberRemovalLogsOnce(workspaceId: String): List<ActivityLogEntity>
+
+    @Query("DELETE FROM activity_logs WHERE workspaceId = :workspaceId AND entityType = 'member' AND action = 'removed' AND entityId = :userId")
+    suspend fun clearMemberRemovalLogs(workspaceId: String, userId: String)
+
+    // Migración de userId (cuando se adopta UUID determinista del dispositivo)
+    @Query("UPDATE workspaces SET createdBy = :newUserId WHERE createdBy = :oldUserId")
+    suspend fun migrateWorkspaceCreatedBy(oldUserId: String, newUserId: String)
+
+    @Query("UPDATE transactions SET createdBy = :newUserId, createdByName = :displayName WHERE createdBy = :oldUserId")
+    suspend fun migrateTransactionsCreatedBy(oldUserId: String, newUserId: String, displayName: String)
+
+    @Query("UPDATE transactions SET reviewedBy = :newUserId WHERE reviewedBy = :oldUserId")
+    suspend fun migrateTransactionsReviewedBy(oldUserId: String, newUserId: String)
+
+    @Query("UPDATE recurring_templates SET createdBy = :newUserId WHERE createdBy = :oldUserId")
+    suspend fun migrateTemplatesCreatedBy(oldUserId: String, newUserId: String)
+
+    @Query("UPDATE recurring_templates SET responsibleUserId = :newUserId WHERE responsibleUserId = :oldUserId")
+    suspend fun migrateTemplatesResponsible(oldUserId: String, newUserId: String)
+
+    @Query("UPDATE recurring_occurrences SET responsibleUserId = :newUserId WHERE responsibleUserId = :oldUserId")
+    suspend fun migrateOccurrencesResponsible(oldUserId: String, newUserId: String)
+
+    @Query("UPDATE occurrence_payments SET createdBy = :newUserId WHERE createdBy = :oldUserId")
+    suspend fun migratePaymentsCreatedBy(oldUserId: String, newUserId: String)
+
+    @Query("UPDATE activity_logs SET actorId = :newUserId, actorName = :displayName WHERE actorId = :oldUserId")
+    suspend fun migrateActivityLogsActor(oldUserId: String, newUserId: String, displayName: String)
 
     // Workspace monthly periods
     @Query("SELECT * FROM workspace_periods WHERE workspaceId = :workspaceId ORDER BY year ASC, month ASC")
