@@ -64,13 +64,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -92,6 +97,7 @@ import com.hectorzaga.financeapp.ui.FinanceAppViewModel
 import com.hectorzaga.financeapp.ui.components.FinanceSlidingNavigationBar
 import com.hectorzaga.financeapp.ui.components.NavTabItem
 import com.hectorzaga.financeapp.ui.components.StatusPill
+import com.hectorzaga.financeapp.ui.components.UpdateAvailableDialog
 import com.hectorzaga.financeapp.ui.screens.DashboardScreen
 import com.hectorzaga.financeapp.ui.screens.MovementFilterTab
 import com.hectorzaga.financeapp.ui.screens.MovementsScreen
@@ -104,8 +110,11 @@ import com.hectorzaga.financeapp.ui.settings.ParallaxSettingsHost
 import com.hectorzaga.financeapp.ui.theme.AccentContrastUtils
 import com.hectorzaga.financeapp.ui.theme.FinanceAppTheme
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
+import com.hectorzaga.financeapp.update.AppUpdateManager
+import com.hectorzaga.financeapp.update.AppUpdateStatus
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private enum class MainTab(
@@ -154,6 +163,21 @@ class MainActivity : ComponentActivity() {
                 )
             )
             val uiState by viewModel.uiState.collectAsState()
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            DisposableEffect(lifecycleOwner, viewModel) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_START -> viewModel.setAppForeground(true)
+                        Lifecycle.Event.ON_STOP -> viewModel.setAppForeground(false)
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
 
             LaunchedEffect(pendingDeepLinkCode) {
                 val code = pendingDeepLinkCode ?: return@LaunchedEffect
@@ -245,6 +269,8 @@ private fun FinanceAppRoot(
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val updateState by AppUpdateManager.state.collectAsState()
     val transactionDraft by viewModel.transactionDraft.collectAsState()
     val recurringDraft by viewModel.recurringDraft.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.DASHBOARD.ordinal) }
@@ -260,6 +286,10 @@ private fun FinanceAppRoot(
         viewModel.messages.collectLatest { message ->
             snackbarHostState.showSnackbar(message)
         }
+    }
+
+    LaunchedEffect(Unit) {
+        AppUpdateManager.checkForUpdatesOnStartup(context, BuildConfig.BASE_VERSION_NAME)
     }
 
     BackHandler(enabled = !showSettings) {
@@ -406,7 +436,6 @@ private fun FinanceAppRoot(
                             onSelectWorkspace = viewModel::selectWorkspace,
                             onOpenCreateWorkspace = { showCreateWorkspaceDialog = true },
                             onRenameWorkspace = viewModel::renameActiveWorkspace,
-                            onAddMember = viewModel::addMember,
                             onRenameMember = viewModel::renameMember,
                             onUpdateMemberRole = viewModel::updateMemberRole,
                             onRemoveMember = viewModel::removeMember,
@@ -446,11 +475,53 @@ private fun FinanceAppRoot(
                     onExportBackup = viewModel::exportActiveWorkspaceBackup,
                     onImportBackupJson = viewModel::importWorkspaceBackupJson,
                     onEmitMessage = viewModel::emitMessage,
+                    updateState = updateState,
+                    onCheckUpdatesClick = {
+                        scope.launch {
+                            val res = AppUpdateManager.checkForUpdates(
+                                context = context,
+                                currentVersion = BuildConfig.BASE_VERSION_NAME,
+                                openModalIfFound = true
+                            )
+                            when (res) {
+                                is AppUpdateStatus.UpToDate ->
+                                    viewModel.emitMessage("Ya tienes la última versión (v${res.checkedVersion})")
+                                is AppUpdateStatus.NoReleasesYet ->
+                                    viewModel.emitMessage("Aún no hay releases publicados en GitHub")
+                                is AppUpdateStatus.Error ->
+                                    viewModel.emitMessage("Error al buscar actualizaciones: ${res.message}")
+                                else -> Unit
+                            }
+                        }
+                    },
+                    onOpenUpdateModalClick = {
+                        AppUpdateManager.openUpdateModal()
+                    },
                     modifier = Modifier.padding(padding)
                 )
             }
         }
     )
+
+    if (updateState.showModal && updateState.hasUpdateAvailable) {
+        UpdateAvailableDialog(
+            updateState = updateState,
+            onStartUpdate = { release ->
+                scope.launch { AppUpdateManager.downloadAndInstall(context, release) }
+            },
+            onInstallReadyApk = {
+                val ready = updateState.status as? AppUpdateStatus.ReadyToInstall
+                if (ready != null) {
+                    AppUpdateManager.launchApkInstaller(context, ready.apkFile)
+                }
+            },
+            onOpenInstallPermission = {
+                AppUpdateManager.clearInstallPermissionPrompt()
+                AppUpdateManager.openInstallUnknownAppsSettings(context)
+            },
+            onRemindLater = { AppUpdateManager.dismissModalRemindLater() }
+        )
+    }
 
     if (showWorkspaceSheet) {
         val workspaceSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

@@ -58,8 +58,8 @@ android {
         release {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
-            } else if (!isCiProduction) {
-                // Local/dev release builds sin keystore oficial usan debug.keystore para poder instalarlos
+            } else {
+                // Fallback a debug.keystore si no hay keystore oficial configurado (evita APKs sin firmar)
                 signingConfig = signingConfigs.getByName("debug")
             }
             if (financePreReleaseSuffix.isNotEmpty()) versionNameSuffix = "-$financePreReleaseSuffix"

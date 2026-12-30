@@ -15,6 +15,11 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
+data class RoomStateResult(
+    val revision: Int,
+    val snapshot: WorkspaceSnapshot
+)
+
 class WorkerSyncClient {
 
     private val json = Json {
@@ -99,6 +104,29 @@ class WorkerSyncClient {
         }
     }
 
+    suspend fun fetchRoomState(
+        baseUrl: String,
+        roomCode: String
+    ): Result<RoomStateResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = normalizeBaseUrl(baseUrl)
+            val cleanCode = extractInviteCode(roomCode)
+                ?: throw IllegalArgumentException("Código de sala inválido.")
+            val responseBody = httpRequest(
+                urlString = "$cleanBase/api/rooms/$cleanCode/state",
+                method = "GET"
+            )
+            val parsed = json.decodeFromString<SyncResponse>(responseBody)
+            if (!parsed.ok || parsed.snapshot == null) {
+                throw IllegalStateException(parsed.error ?: "No se pudo consultar el espacio.")
+            }
+            RoomStateResult(
+                revision = parsed.revision ?: 0,
+                snapshot = parsed.snapshot
+            )
+        }
+    }
+
     suspend fun syncWorkspace(
         baseUrl: String,
         roomCode: String,
@@ -106,7 +134,7 @@ class WorkerSyncClient {
         actorName: String,
         actorRole: WorkspaceRole,
         localSnapshot: WorkspaceSnapshot
-    ): Result<WorkspaceSnapshot> = withContext(Dispatchers.IO) {
+    ): Result<RoomStateResult> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanBase = normalizeBaseUrl(baseUrl)
             val cleanCode = extractInviteCode(roomCode)
@@ -126,7 +154,10 @@ class WorkerSyncClient {
             if (!parsed.ok || parsed.snapshot == null) {
                 throw IllegalStateException(parsed.error ?: "No se pudo sincronizar el espacio.")
             }
-            parsed.snapshot
+            RoomStateResult(
+                revision = parsed.revision ?: 0,
+                snapshot = parsed.snapshot
+            )
         }
     }
 
@@ -243,6 +274,7 @@ private data class SyncRequest(
 @Serializable
 private data class SyncResponse(
     val ok: Boolean = false,
+    val revision: Int? = null,
     val snapshot: WorkspaceSnapshot? = null,
     val error: String? = null
 )

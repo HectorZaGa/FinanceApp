@@ -48,9 +48,13 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,7 +73,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.hectorzaga.financeapp.BuildConfig
@@ -88,6 +94,8 @@ import com.hectorzaga.financeapp.ui.settings.SettingsSectionHeader
 import com.hectorzaga.financeapp.ui.settings.SettingsTopBar
 import com.hectorzaga.financeapp.ui.theme.FinanceTheme
 import com.hectorzaga.financeapp.ui.theme.MonoSmall
+import com.hectorzaga.financeapp.update.AppUpdateStatus
+import com.hectorzaga.financeapp.update.AppUpdateUiState
 import java.io.File
 
 private enum class SettingsSection {
@@ -120,6 +128,9 @@ fun SettingsScreen(
     onExportBackup: ((String, String) -> Unit) -> Unit,
     onImportBackupJson: (String) -> Unit,
     onEmitMessage: (String) -> Unit,
+    updateState: AppUpdateUiState = AppUpdateUiState(),
+    onCheckUpdatesClick: () -> Unit = {},
+    onOpenUpdateModalClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var currentSection by rememberSaveable { mutableStateOf(SettingsSection.MAIN) }
@@ -154,8 +165,11 @@ fun SettingsScreen(
             when (targetSection) {
                 SettingsSection.MAIN -> MainSettingsMenu(
                     uiState = uiState,
+                    updateState = updateState,
                     onBackClick = onBack,
-                    onNavigate = { currentSection = it }
+                    onNavigate = { currentSection = it },
+                    onCheckUpdatesClick = onCheckUpdatesClick,
+                    onOpenUpdateModalClick = onOpenUpdateModalClick
                 )
 
                 SettingsSection.APPEARANCE -> AppearanceSettingsView(
@@ -213,8 +227,11 @@ fun SettingsScreen(
 @Composable
 private fun MainSettingsMenu(
     uiState: FinanceAppUiState,
+    updateState: AppUpdateUiState,
     onBackClick: () -> Unit,
-    onNavigate: (SettingsSection) -> Unit
+    onNavigate: (SettingsSection) -> Unit,
+    onCheckUpdatesClick: () -> Unit,
+    onOpenUpdateModalClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -286,6 +303,140 @@ private fun MainSettingsMenu(
                 subtitle = "${uiState.localProfile.displayName} · Exportar e importar copia JSON",
                 onClick = { onNavigate(SettingsSection.PROFILE_BACKUP) }
             )
+
+            // 6. Actualizaciones vía GitHub (clon Cardeck)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsSectionHeader(title = "ACTUALIZACIONES (GITHUB)")
+
+                Surface(
+                    color = FinanceTheme.colors.surfaceCard,
+                    contentColor = FinanceTheme.colors.textPrimary,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (updateState.hasUpdateAvailable) FinanceTheme.colors.accentOutline
+                        else FinanceTheme.colors.outlineGhost
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        val status = updateState.status
+                        val statusDescription = when (status) {
+                            is AppUpdateStatus.Idle -> "Versión instalada: v${BuildConfig.BASE_VERSION_NAME}"
+                            is AppUpdateStatus.Checking -> "Buscando nuevas versiones en GitHub..."
+                            is AppUpdateStatus.UpToDate -> "Estás al día (v${status.checkedVersion})"
+                            is AppUpdateStatus.UpdateAvailable -> "Nueva versión v${status.release.version} disponible"
+                            is AppUpdateStatus.Downloading -> "Descargando v${status.release.version} (${(status.progress * 100).toInt()}%)..."
+                            is AppUpdateStatus.ReadyToInstall -> "v${status.release.version} lista para instalar"
+                            is AppUpdateStatus.NoReleasesYet -> "Aún no hay releases publicados en GitHub"
+                            is AppUpdateStatus.Error -> "Error al comprobar: ${status.message}"
+                        }
+
+                        if (updateState.hasUpdateAvailable && updateState.availableRelease != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onOpenUpdateModalClick)
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(FinanceTheme.colors.accentSoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = FinanceTheme.colors.accentContent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Actualizar a v${updateState.availableRelease!!.version}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = FinanceTheme.colors.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = statusDescription,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = FinanceTheme.colors.accentContent,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = status !is AppUpdateStatus.Checking && status !is AppUpdateStatus.Downloading) {
+                                    onCheckUpdatesClick()
+                                }
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(FinanceTheme.colors.accentSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (status is AppUpdateStatus.Checking) {
+                                    CircularProgressIndicator(
+                                        color = FinanceTheme.colors.accentContent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        tint = FinanceTheme.colors.accentContent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Buscar actualización",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = FinanceTheme.colors.textPrimary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = statusDescription,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (updateState.hasUpdateAvailable) {
+                                        FinanceTheme.colors.accentContent
+                                    } else {
+                                        FinanceTheme.colors.textMuted
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Pie de página monoespaciado estilo NFC Bridge

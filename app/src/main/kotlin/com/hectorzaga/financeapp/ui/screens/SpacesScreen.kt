@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,18 +27,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,7 +50,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +57,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -86,7 +92,6 @@ fun SpacesScreen(
     onSelectWorkspace: (String) -> Unit,
     onOpenCreateWorkspace: () -> Unit,
     onRenameWorkspace: (String) -> Unit,
-    onAddMember: (String, WorkspaceRole) -> Unit,
     onRenameMember: (String, String) -> Unit,
     onUpdateMemberRole: (String, WorkspaceRole) -> Unit,
     onRemoveMember: (String) -> Unit,
@@ -103,8 +108,7 @@ fun SpacesScreen(
     val activeMember = uiState.activeMember
     val isAdmin = activeMember?.role?.canManageWorkspace == true
 
-    var showAddMemberDialog by remember { mutableStateOf(false) }
-    var showCreateInviteDialog by remember { mutableStateOf(false) }
+    var showCreateInviteSheet by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var memberToRename by remember { mutableStateOf<WorkspaceMember?>(null) }
@@ -185,23 +189,6 @@ fun SpacesScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = FinanceTheme.colors.textMuted
                 )
-
-                if (isAdmin) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    OutlinedButton(
-                        onClick = { showAddMemberDialog = true },
-                        shape = FinanceTheme.inputShape,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PersonAdd,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Agregar miembro local (pruebas)")
-                    }
-                }
             }
         }
 
@@ -239,9 +226,17 @@ fun SpacesScreen(
                             color = FinanceTheme.colors.textPrimary
                         )
                         Text(
-                            text = uiState.workerBaseUrl,
+                            text = if (activeWorkspace.inviteCode != null) {
+                                "Sincronización automática activa · ${uiState.workerBaseUrl.removePrefix("https://")}"
+                            } else {
+                                uiState.workerBaseUrl
+                            },
                             style = MaterialTheme.typography.labelMedium,
-                            color = FinanceTheme.colors.textMuted
+                            color = if (activeWorkspace.inviteCode != null) {
+                                FinanceTheme.colors.positive
+                            } else {
+                                FinanceTheme.colors.textMuted
+                            }
                         )
                     }
                     if (uiState.isSyncBusy) {
@@ -261,7 +256,7 @@ fun SpacesScreen(
                 ) {
                     if (isAdmin) {
                         Button(
-                            onClick = { showCreateInviteDialog = true },
+                            onClick = { showCreateInviteSheet = true },
                             enabled = !uiState.isSyncBusy,
                             colors = FinanceTheme.filledButtonColors(),
                             border = FinanceTheme.filledButtonBorder(),
@@ -358,16 +353,6 @@ fun SpacesScreen(
         item { Spacer(modifier = Modifier.height(8.dp)) }
     }
 
-    if (showAddMemberDialog) {
-        AddMemberDialog(
-            onDismiss = { showAddMemberDialog = false },
-            onConfirm = { name, role ->
-                onAddMember(name, role)
-                showAddMemberDialog = false
-            }
-        )
-    }
-
     if (showRenameDialog) {
         var newName by remember(activeWorkspace.name) { mutableStateOf(activeWorkspace.name) }
         AlertDialog(
@@ -460,11 +445,12 @@ fun SpacesScreen(
         )
     }
 
-    if (showCreateInviteDialog) {
-        CreateRemoteInviteDialog(
-            onDismiss = { showCreateInviteDialog = false },
+    if (showCreateInviteSheet) {
+        CreateRemoteInviteSheet(
+            workspaceName = activeWorkspace.name,
+            onDismiss = { showCreateInviteSheet = false },
             onConfirm = { role ->
-                showCreateInviteDialog = false
+                showCreateInviteSheet = false
                 onCreateRemoteInvite(role)
             }
         )
@@ -542,13 +528,29 @@ private fun ShareInviteSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatusPill(
+                    text = "Rol: ${roleShortLabel(invite.assignedRole)}",
+                    textColor = FinanceTheme.colors.accentContent,
+                    backgroundColor = FinanceTheme.colors.accentSoft
+                )
+                StatusPill(
+                    text = "Auto-sync activo",
+                    textColor = FinanceTheme.colors.positive,
+                    backgroundColor = FinanceTheme.colors.positiveSoft
+                )
+            }
+
             Text(
                 text = "Invitación remota lista",
                 style = MaterialTheme.typography.titleLarge,
                 color = FinanceTheme.colors.textPrimary
             )
             Text(
-                text = "Escanea este QR o comparte el enlace para unirse a \"$workspaceName\" como ${roleShortLabel(invite.assignedRole)}.",
+                text = "Escanea este QR o comparte el enlace para unirse a \"$workspaceName\". Cuando se una, aparecerá automáticamente en tu espacio.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = FinanceTheme.colors.textMuted,
                 textAlign = TextAlign.Center
@@ -625,68 +627,239 @@ private fun ShareInviteSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreateRemoteInviteDialog(
+private fun CreateRemoteInviteSheet(
+    workspaceName: String,
     onDismiss: () -> Unit,
     onConfirm: (WorkspaceRole) -> Unit
 ) {
     var selectedRole by remember { mutableStateOf(WorkspaceRole.EDITOR) }
-    AlertDialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = FinanceTheme.colors.surfaceCard,
-        title = {
-            Text(
-                text = "Generar enlace remoto",
-                style = MaterialTheme.typography.titleLarge,
-                color = FinanceTheme.colors.textPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Elige el rol que recibirá quien se una con este enlace o QR (válido por 7 días):",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = FinanceTheme.colors.textMuted
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = selectedRole == WorkspaceRole.ADMIN,
-                        onClick = { selectedRole = WorkspaceRole.ADMIN },
-                        label = { Text("Admin") }
-                    )
-                    FilterChip(
-                        selected = selectedRole == WorkspaceRole.EDITOR,
-                        onClick = { selectedRole = WorkspaceRole.EDITOR },
-                        label = { Text("Editor") }
-                    )
-                    FilterChip(
-                        selected = selectedRole == WorkspaceRole.VIEWER,
-                        onClick = { selectedRole = WorkspaceRole.VIEWER },
-                        label = { Text("Lector") }
+        tonalElevation = 0.dp,
+        modifier = Modifier.statusBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(FinanceTheme.colors.accentSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCode2,
+                        contentDescription = null,
+                        tint = FinanceTheme.colors.accentContent,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Invitar a \"$workspaceName\"",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    Text(
+                        text = "Elige el rol que recibirá quien escanee el QR o abra el enlace.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                InviteRoleOptionCard(
+                    role = WorkspaceRole.ADMIN,
+                    title = "Admin",
+                    subtitle = "Control total del espacio, categorías, miembros y aprobaciones.",
+                    icon = Icons.Rounded.AdminPanelSettings,
+                    badgeText = null,
+                    selected = selectedRole == WorkspaceRole.ADMIN,
+                    onClick = { selectedRole = WorkspaceRole.ADMIN }
+                )
+                InviteRoleOptionCard(
+                    role = WorkspaceRole.EDITOR,
+                    title = "Editor",
+                    subtitle = "Puede registrar movimientos y pagos sujetos a tu aprobación.",
+                    icon = Icons.Rounded.EditNote,
+                    badgeText = "Recomendado",
+                    selected = selectedRole == WorkspaceRole.EDITOR,
+                    onClick = { selectedRole = WorkspaceRole.EDITOR }
+                )
+                InviteRoleOptionCard(
+                    role = WorkspaceRole.VIEWER,
+                    title = "Lector",
+                    subtitle = "Solo consulta movimientos, fijos y estadísticas sin editar.",
+                    icon = Icons.Rounded.Visibility,
+                    badgeText = null,
+                    selected = selectedRole == WorkspaceRole.VIEWER,
+                    onClick = { selectedRole = WorkspaceRole.VIEWER }
+                )
+            }
+
+            Surface(
+                color = FinanceTheme.colors.surfaceElevated,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = FinanceTheme.colors.textMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Válido por 7 días. Al unirse, la persona y sus cambios aparecerán automáticamente.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = FinanceTheme.colors.textMuted
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cancelar")
+                }
+                Button(
+                    onClick = { onConfirm(selectedRole) },
+                    colors = FinanceTheme.filledButtonColors(),
+                    border = FinanceTheme.filledButtonBorder(),
+                    shape = FinanceTheme.inputShape,
+                    modifier = Modifier.weight(1.4f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCode2,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Crear enlace y QR")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InviteRoleOptionCard(
+    role: WorkspaceRole,
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    badgeText: String?,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val containerColor = if (selected) {
+        FinanceTheme.colors.accentSoft.copy(alpha = 0.55f)
+    } else {
+        FinanceTheme.colors.surfaceElevated
+    }
+    val borderColor = if (selected) {
+        FinanceTheme.colors.accentOutline
+    } else {
+        FinanceTheme.colors.outlineGhost
+    }
+    val iconTint = when {
+        selected -> FinanceTheme.colors.accentContent
+        role == WorkspaceRole.EDITOR -> FinanceTheme.colors.pending
+        else -> FinanceTheme.colors.textMuted
+    }
+
+    Surface(
+        onClick = onClick,
+        color = containerColor,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (selected) FinanceTheme.colors.accentSoft
+                        else FinanceTheme.colors.surfaceCard
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = FinanceTheme.colors.textPrimary
+                    )
+                    if (badgeText != null) {
+                        StatusPill(
+                            text = badgeText,
+                            textColor = FinanceTheme.colors.accentContent,
+                            backgroundColor = FinanceTheme.colors.accentSoft
+                        )
+                    }
+                }
                 Text(
-                    text = when (selectedRole) {
-                        WorkspaceRole.ADMIN -> "Admin: control total del espacio, categorías, miembros y aprobaciones."
-                        WorkspaceRole.EDITOR -> "Editor: puede registrar movimientos/pagos sujetos a tu aprobación."
-                        WorkspaceRole.VIEWER -> "Lector: solo puede consultar el espacio y sus estadísticas."
-                    },
-                    style = MaterialTheme.typography.labelMedium,
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
                     color = FinanceTheme.colors.textMuted
                 )
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(selectedRole) },
-                colors = FinanceTheme.filledButtonColors(),
-                shape = FinanceTheme.inputShape
-            ) { Text("Crear enlace y QR") }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) { Text("Cancelar") }
+
+            Icon(
+                imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                contentDescription = null,
+                tint = if (selected) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
+                modifier = Modifier.size(20.dp)
+            )
         }
-    )
+    }
 }
 
 @Composable
@@ -875,68 +1048,6 @@ private fun MemberRow(
             }
         }
     }
-}
-
-@Composable
-private fun AddMemberDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (String, WorkspaceRole) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var selectedRole by remember { mutableStateOf(WorkspaceRole.EDITOR) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = FinanceTheme.colors.surfaceCard,
-        title = {
-            Text(
-                text = "Agregar miembro local",
-                style = MaterialTheme.typography.titleLarge,
-                color = FinanceTheme.colors.textPrimary
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nombre") },
-                    singleLine = true,
-                    shape = FinanceTheme.inputShape,
-                    colors = FinanceTheme.outlinedTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = "Rol en el espacio",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = FinanceTheme.colors.textMuted
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    WorkspaceRole.entries.forEach { role ->
-                        FilterChip(
-                            selected = selectedRole == role,
-                            onClick = { selectedRole = role },
-                            label = { Text(roleShortLabel(role)) }
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(name, selectedRole) },
-                enabled = name.trim().isNotEmpty(),
-                colors = FinanceTheme.filledButtonColors(),
-                shape = FinanceTheme.inputShape
-            ) { Text("Agregar") }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) { Text("Cancelar") }
-        }
-    )
 }
 
 @Composable

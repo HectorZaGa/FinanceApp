@@ -29,6 +29,9 @@ import com.hectorzaga.financeapp.domain.model.WorkspaceRole
 import com.hectorzaga.financeapp.domain.model.WorkspaceSnapshot
 import com.hectorzaga.financeapp.domain.repository.FinanceRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -89,6 +92,11 @@ class FinanceAppViewModel(
     private val _isSyncBusy = MutableStateFlow(false)
     private val _activeInviteLink = MutableStateFlow<InviteLinkResult?>(null)
     private val _pendingInvitePreview = MutableStateFlow<RemoteInvitePreview?>(null)
+    private val _isForeground = MutableStateFlow(true)
+    private var autoSyncDebounceJob: Job? = null
+    private var lastKnownRevisionByRoom = mutableMapOf<String, Int>()
+    @Volatile
+    private var isSilentSyncRunning = false
 
     private val _transactionDraft = MutableStateFlow<TransactionFormDraft?>(null)
     val transactionDraft: StateFlow<TransactionFormDraft?> = _transactionDraft
@@ -231,6 +239,74 @@ class FinanceAppViewModel(
             val now = YearMonth.now()
             repository.ensureCurrentMonthPeriodIfInitialized(targetWsId, now.year, now.monthValue)
         }
+        startForegroundAutoSyncLoop()
+    }
+
+    fun setAppForeground(inForeground: Boolean) {
+        val wasForeground = _isForeground.value
+        _isForeground.value = inForeground
+        if (inForeground && !wasForeground) {
+            scheduleAutoSync(debounceMs = 250L)
+        }
+    }
+
+    private fun startForegroundAutoSyncLoop() {
+        viewModelScope.launch {
+            while (isActive) {
+                val intervalMs = if (_activeInviteLink.value != null) 3_000L else 6_000L
+                delay(intervalMs)
+                if (!_isForeground.value) continue
+                val ws = uiState.value.activeWorkspace ?: continue
+                if (ws.inviteCode.isNullOrBlank()) continue
+                if (_isSyncBusy.value || isSilentSyncRunning) continue
+                pollRemoteRoomState()
+            }
+        }
+    }
+
+    private fun scheduleAutoSync(debounceMs: Long = 600L) {
+        val ws = uiState.value.activeWorkspace ?: return
+        if (ws.inviteCode.isNullOrBlank()) return
+        autoSyncDebounceJob?.cancel()
+        autoSyncDebounceJob = viewModelScope.launch {
+            delay(debounceMs)
+            performSync(silent = true)
+        }
+    }
+
+    private suspend fun pollRemoteRoomState() {
+        val state = uiState.value
+        val ws = state.activeWorkspace ?: return
+        val roomCode = ws.inviteCode ?: return
+        val actor = state.activeMember ?: return
+        if (isSilentSyncRunning || _isSyncBusy.value) return
+
+        isSilentSyncRunning = true
+        try {
+            val result = syncClient.fetchRoomState(state.workerBaseUrl, roomCode)
+            result.onSuccess { remote ->
+                val lastRev = lastKnownRevisionByRoom[roomCode]
+                if (lastRev == null || remote.revision != lastRev) {
+                    val previousMemberIds = state.members.map { it.userId }.toSet()
+                    repository.importOrMergeWorkspaceSnapshot(
+                        snapshot = remote.snapshot,
+                        localUserId = state.localProfile.userId,
+                        localDisplayName = state.localProfile.displayName,
+                        assignedRoleIfJoining = actor.role,
+                        remoteInviteCode = roomCode
+                    )
+                    lastKnownRevisionByRoom[roomCode] = remote.revision
+
+                    val newMembers = remote.snapshot.members.filter { it.userId !in previousMemberIds }
+                    if (lastRev != null && newMembers.isNotEmpty()) {
+                        val names = newMembers.joinToString(", ") { it.displayName }
+                        _messages.tryEmit("Se unió $names al espacio")
+                    }
+                }
+            }
+        } finally {
+            isSilentSyncRunning = false
+        }
     }
 
     fun selectWorkspace(workspaceId: String) {
@@ -238,6 +314,8 @@ class FinanceAppViewModel(
         val now = YearMonth.now()
         viewModelScope.launch {
             repository.ensureCurrentMonthPeriodIfInitialized(workspaceId, now.year, now.monthValue)
+            delay(150L)
+            scheduleAutoSync(debounceMs = 200L)
         }
     }
 
@@ -253,6 +331,7 @@ class FinanceAppViewModel(
                 actorId = actor.userId,
                 actorName = actor.displayName
             )
+            scheduleAutoSync()
             _messages.tryEmit("Período ${String.format("%02d/%04d", yearMonth.monthValue, yearMonth.year)} creado")
         }
     }
@@ -282,26 +361,8 @@ class FinanceAppViewModel(
 
         viewModelScope.launch {
             repository.renameWorkspace(ws.id, trimmed, actor.userId, actor.displayName)
+            scheduleAutoSync()
             _messages.tryEmit("Espacio renombrado a \"$trimmed\"")
-        }
-    }
-
-    fun addMember(displayName: String, role: WorkspaceRole) {
-        val state = uiState.value
-        val ws = state.activeWorkspace ?: return
-        val actor = state.activeMember ?: return
-        if (!actor.role.canManageWorkspace) return
-
-        viewModelScope.launch {
-            repository.addMember(
-                workspaceId = ws.id,
-                userId = UUID.randomUUID().toString(),
-                displayName = displayName,
-                role = role,
-                actorId = actor.userId,
-                actorName = actor.displayName
-            )
-            _messages.tryEmit("Miembro agregado")
         }
     }
 
@@ -319,6 +380,7 @@ class FinanceAppViewModel(
                 actorId = actor.userId,
                 actorName = actor.displayName
             )
+            scheduleAutoSync()
         }
     }
 
@@ -343,6 +405,7 @@ class FinanceAppViewModel(
                 actorId = actor.userId,
                 actorName = if (isSelf) trimmed else actor.displayName
             )
+            scheduleAutoSync()
             _messages.tryEmit("Nombre actualizado a $trimmed")
         }
     }
@@ -364,6 +427,7 @@ class FinanceAppViewModel(
             if (preferences.activeActorOverrideUserId.value == targetUserId) {
                 preferences.setActiveActorOverride(null)
             }
+            scheduleAutoSync()
         }
     }
 
@@ -382,7 +446,10 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.createCategory(ws.id, name, description, iconKey, colorHex, type, actor.userId, actor.displayName)
-            }.onSuccess { _messages.tryEmit("Categoría \"${it.name}\" creada") }
+            }.onSuccess {
+                scheduleAutoSync()
+                _messages.tryEmit("Categoría \"${it.name}\" creada")
+            }
                 .onFailure { _messages.tryEmit(it.message ?: "No se pudo crear la categoría") }
         }
     }
@@ -393,7 +460,10 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.updateCategory(categoryId, name, description, iconKey, colorHex, actor.userId, actor.displayName)
-            }.onSuccess { _messages.tryEmit("Categoría actualizada") }
+            }.onSuccess {
+                scheduleAutoSync()
+                _messages.tryEmit("Categoría actualizada")
+            }
                 .onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar la categoría") }
         }
     }
@@ -403,6 +473,7 @@ class FinanceAppViewModel(
         if (!actor.role.canManageWorkspace) return
         viewModelScope.launch {
             repository.setCategoryActive(categoryId, isActive, actor.userId, actor.displayName)
+            scheduleAutoSync()
             _messages.tryEmit(if (isActive) "Categoría activada" else "Categoría desactivada")
         }
     }
@@ -412,6 +483,7 @@ class FinanceAppViewModel(
         if (!actor.role.canManageWorkspace) return
         viewModelScope.launch {
             val deleted = repository.deleteCategoryIfUnused(categoryId, actor.userId, actor.displayName)
+            if (deleted) scheduleAutoSync()
             _messages.tryEmit(
                 if (deleted) "Categoría eliminada"
                 else "Tiene movimientos asociados. Desactívala en lugar de eliminarla."
@@ -428,7 +500,10 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.createPaymentMethod(ws.id, name, iconKey, actor.userId, actor.displayName)
-            }.onSuccess { _messages.tryEmit("Método \"${it.name}\" agregado") }
+            }.onSuccess {
+                scheduleAutoSync()
+                _messages.tryEmit("Método \"${it.name}\" agregado")
+            }
                 .onFailure { _messages.tryEmit(it.message ?: "No se pudo crear el método de pago") }
         }
     }
@@ -439,7 +514,10 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.updatePaymentMethod(paymentMethodId, name, iconKey, actor.userId, actor.displayName)
-            }.onSuccess { _messages.tryEmit("Método de pago actualizado") }
+            }.onSuccess {
+                scheduleAutoSync()
+                _messages.tryEmit("Método de pago actualizado")
+            }
                 .onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar el método de pago") }
         }
     }
@@ -449,6 +527,7 @@ class FinanceAppViewModel(
         if (!actor.role.canManageWorkspace) return
         viewModelScope.launch {
             repository.setPaymentMethodActive(paymentMethodId, isActive, actor.userId, actor.displayName)
+            scheduleAutoSync()
             _messages.tryEmit(if (isActive) "Método activado" else "Método desactivado")
         }
     }
@@ -458,6 +537,7 @@ class FinanceAppViewModel(
         if (!actor.role.canManageWorkspace) return
         viewModelScope.launch {
             val deleted = repository.deletePaymentMethodIfUnused(paymentMethodId, actor.userId, actor.displayName)
+            if (deleted) scheduleAutoSync()
             _messages.tryEmit(
                 if (deleted) "Método de pago eliminado"
                 else "Tiene movimientos asociados. Desactívalo en lugar de eliminarlo."
@@ -486,6 +566,7 @@ class FinanceAppViewModel(
                     categoryId, paymentMethodId, isBilled, notes, actor.userId, actor.displayName, actor.role
                 )
             }.onSuccess { created ->
+                scheduleAutoSync()
                 val msg = if (created.approvalStatus == ApprovalStatus.PENDING_APPROVAL) {
                     "Movimiento enviado para aprobación del Admin"
                 } else {
@@ -514,7 +595,10 @@ class FinanceAppViewModel(
                     transactionId, type, description, amountCents, occurredOnEpochDay,
                     categoryId, paymentMethodId, isBilled, notes, actor.userId, actor.displayName, actor.role
                 )
-            }.onSuccess { _messages.tryEmit("Movimiento actualizado") }
+            }.onSuccess {
+                scheduleAutoSync()
+                _messages.tryEmit("Movimiento actualizado")
+            }
                 .onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar el movimiento") }
         }
     }
@@ -524,7 +608,10 @@ class FinanceAppViewModel(
         viewModelScope.launch {
             runCatching {
                 repository.deleteTransaction(transactionId, actor.userId, actor.displayName, actor.role)
-            }.onSuccess { _messages.tryEmit("Movimiento eliminado") }
+            }.onSuccess {
+                scheduleAutoSync()
+                _messages.tryEmit("Movimiento eliminado")
+            }
                 .onFailure { _messages.tryEmit(it.message ?: "No se pudo eliminar el movimiento") }
         }
     }
@@ -534,6 +621,7 @@ class FinanceAppViewModel(
         if (!actor.role.canApproveRecords) return
         viewModelScope.launch {
             repository.reviewTransaction(transactionId, approve, rejectionReason, actor.userId, actor.displayName)
+            scheduleAutoSync()
             _messages.tryEmit(if (approve) "Movimiento aprobado" else "Movimiento rechazado")
         }
     }
@@ -595,6 +683,7 @@ class FinanceAppViewModel(
                 }
             }.onSuccess {
                 onScheduleReminders()
+                scheduleAutoSync()
                 _messages.tryEmit(
                     if (type == TransactionType.INCOME) "Ingreso fijo creado" else "Gasto recurrente creado"
                 )
@@ -650,6 +739,7 @@ class FinanceAppViewModel(
                 }
             }.onSuccess {
                 onScheduleReminders()
+                scheduleAutoSync()
                 _messages.tryEmit("Plantilla actualizada (historial preservado)")
             }.onFailure { _messages.tryEmit(it.message ?: "No se pudo actualizar la plantilla") }
         }
@@ -665,6 +755,7 @@ class FinanceAppViewModel(
             if (isActive) {
                 repository.ensureOccurrencesForMonth(ws.id, visibleMonth.year, visibleMonth.monthValue)
             }
+            scheduleAutoSync()
             _messages.tryEmit(if (isActive) "Plantilla reactivada" else "Plantilla pausada")
         }
     }
@@ -694,6 +785,7 @@ class FinanceAppViewModel(
                     actorRole = actor.role
                 )
             }.onSuccess { payment ->
+                scheduleAutoSync()
                 _messages.tryEmit(
                     if (payment.approvalStatus == ApprovalStatus.PENDING_APPROVAL) {
                         "Registro enviado para aprobación del Admin"
@@ -710,6 +802,7 @@ class FinanceAppViewModel(
         if (!actor.role.canManageWorkspace) return
         viewModelScope.launch {
             repository.setOccurrenceCancelled(occurrenceId, cancelled, actor.userId, actor.displayName)
+            scheduleAutoSync()
             _messages.tryEmit(if (cancelled) "Obligación cancelada" else "Obligación reabierta")
         }
     }
@@ -719,6 +812,7 @@ class FinanceAppViewModel(
         if (!actor.role.canManageWorkspace) return
         viewModelScope.launch {
             repository.voidOccurrencePayment(paymentId, actor.userId, actor.displayName)
+            scheduleAutoSync()
             _messages.tryEmit("Pago anulado y movimiento revertido")
         }
     }
@@ -746,6 +840,7 @@ class FinanceAppViewModel(
                 )
                 result.onSuccess { invite ->
                     repository.linkWorkspaceInviteCode(ws.id, invite.code, actor.userId, actor.displayName)
+                    lastKnownRevisionByRoom[invite.code] = invite.revision
                     _activeInviteLink.value = invite
                     _messages.tryEmit("Enlace remoto listo (${invite.code})")
                 }.onFailure { err ->
@@ -810,7 +905,9 @@ class FinanceAppViewModel(
                         actorName = profile.displayName,
                         actorRole = preview.assignedRole,
                         localSnapshot = updatedSnapshot
-                    )
+                    ).onSuccess { remote ->
+                        lastKnownRevisionByRoom[preview.code] = remote.revision
+                    }
                 }
                 _messages.tryEmit("Te uniste a \"${joinedWs.name}\" como ${preview.assignedRole.name}")
             } catch (e: Exception) {
@@ -826,38 +923,68 @@ class FinanceAppViewModel(
     }
 
     fun syncActiveWorkspace() {
+        viewModelScope.launch {
+            performSync(silent = false)
+        }
+    }
+
+    private suspend fun performSync(silent: Boolean) {
         val state = uiState.value
         val ws = state.activeWorkspace ?: return
         val roomCode = ws.inviteCode ?: return
         val actor = state.activeMember ?: return
-        if (_isSyncBusy.value) return
-
-        viewModelScope.launch {
+        if (silent) {
+            if (isSilentSyncRunning || _isSyncBusy.value) return
+            isSilentSyncRunning = true
+        } else {
+            if (_isSyncBusy.value) return
             _isSyncBusy.value = true
-            try {
-                val localSnapshot = repository.exportWorkspaceSnapshot(ws.id)
-                    ?: throw IllegalStateException("No se pudo leer el espacio local.")
-                val result = syncClient.syncWorkspace(
-                    baseUrl = state.workerBaseUrl,
-                    roomCode = roomCode,
-                    actorId = actor.userId,
-                    actorName = actor.displayName,
-                    actorRole = actor.role,
-                    localSnapshot = localSnapshot
+        }
+
+        try {
+            val localSnapshot = repository.exportWorkspaceSnapshot(ws.id)
+                ?: throw IllegalStateException("No se pudo leer el espacio local.")
+            val result = syncClient.syncWorkspace(
+                baseUrl = state.workerBaseUrl,
+                roomCode = roomCode,
+                actorId = actor.userId,
+                actorName = actor.displayName,
+                actorRole = actor.role,
+                localSnapshot = localSnapshot
+            )
+            result.onSuccess { remote ->
+                val previousMemberIds = state.members.map { it.userId }.toSet()
+                val lastRev = lastKnownRevisionByRoom[roomCode]
+                repository.importOrMergeWorkspaceSnapshot(
+                    snapshot = remote.snapshot,
+                    localUserId = state.localProfile.userId,
+                    localDisplayName = state.localProfile.displayName,
+                    assignedRoleIfJoining = actor.role,
+                    remoteInviteCode = roomCode
                 )
-                result.onSuccess { mergedRemote ->
-                    repository.importOrMergeWorkspaceSnapshot(
-                        snapshot = mergedRemote,
-                        localUserId = state.localProfile.userId,
-                        localDisplayName = state.localProfile.displayName,
-                        assignedRoleIfJoining = actor.role,
-                        remoteInviteCode = roomCode
-                    )
+                lastKnownRevisionByRoom[roomCode] = remote.revision
+                if (!silent) {
                     _messages.tryEmit("Espacio sincronizado con el servidor")
-                }.onFailure { err ->
+                } else {
+                    val newMembers = remote.snapshot.members.filter { it.userId !in previousMemberIds }
+                    if (lastRev != null && newMembers.isNotEmpty()) {
+                        val names = newMembers.joinToString(", ") { it.displayName }
+                        _messages.tryEmit("Se unió $names al espacio")
+                    }
+                }
+            }.onFailure { err ->
+                if (!silent) {
                     _messages.tryEmit(err.message ?: "Error al sincronizar")
                 }
-            } finally {
+            }
+        } catch (e: Exception) {
+            if (!silent) {
+                _messages.tryEmit(e.message ?: "Error al sincronizar")
+            }
+        } finally {
+            if (silent) {
+                isSilentSyncRunning = false
+            } else {
                 _isSyncBusy.value = false
             }
         }
