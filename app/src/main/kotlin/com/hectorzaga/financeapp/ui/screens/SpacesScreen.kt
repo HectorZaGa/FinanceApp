@@ -42,7 +42,6 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -100,7 +99,6 @@ fun SpacesScreen(
     onDeleteWorkspace: (String) -> Unit,
     onUpdateMemberRole: (String, WorkspaceRole) -> Unit,
     onRemoveMember: (String) -> Unit,
-    onSwitchActiveActor: (String) -> Unit,
     onCreateRemoteInvite: (WorkspaceRole) -> Unit,
     onDismissInviteLink: () -> Unit,
     onResolveRemoteInvite: (String) -> Unit,
@@ -177,13 +175,11 @@ fun SpacesScreen(
                     if (index > 0) Spacer(modifier = Modifier.height(10.dp))
                     MemberRow(
                         member = member,
-                        isCurrentActor = member.userId == activeMember?.userId,
                         isOwner = member.userId == uiState.localProfile.userId,
                         canManage = isAdmin,
                         avatarColor = avatarPaletteColor(index),
                         onChangeRole = { newRole -> onUpdateMemberRole(member.userId, newRole) },
-                        onRemove = { memberToRemove = member },
-                        onSelectAsActor = { onSwitchActiveActor(member.userId) }
+                        onRemove = { memberToRemove = member }
                     )
                 }
 
@@ -384,14 +380,14 @@ fun SpacesScreen(
                                 modifier = Modifier.size(22.dp)
                             )
                         }
-                        if (uiState.workspaces.size > 1) {
+                        if (uiState.workspaces.size > 1 || !ws.inviteCode.isNullOrBlank()) {
                             IconButton(
                                 onClick = { workspaceToDelete = ws },
                                 modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Eliminar espacio",
+                                    contentDescription = if (ws.inviteCode != null) "Salir y eliminar espacio" else "Eliminar espacio",
                                     tint = FinanceTheme.colors.negative,
                                     modifier = Modifier.size(19.dp)
                                 )
@@ -448,19 +444,24 @@ fun SpacesScreen(
     }
 
     workspaceToDelete?.let { targetWs ->
+        val isRemoteShared = !targetWs.inviteCode.isNullOrBlank()
         AlertDialog(
             onDismissRequest = { workspaceToDelete = null },
             containerColor = FinanceTheme.colors.surfaceCard,
             title = {
                 Text(
-                    text = "Eliminar espacio",
+                    text = if (isRemoteShared) "Salir del espacio" else "Eliminar espacio",
                     style = MaterialTheme.typography.titleLarge,
                     color = FinanceTheme.colors.textPrimary
                 )
             },
             text = {
                 Text(
-                    text = "¿Seguro que deseas eliminar \"${targetWs.name}\" y todos sus movimientos, categorías y fijos guardados en este dispositivo?",
+                    text = if (isRemoteShared) {
+                        "¿Seguro que deseas salir de \"${targetWs.name}\"? Dejarás de aparecer como miembro para todos los participantes y se quitará de este dispositivo."
+                    } else {
+                        "¿Seguro que deseas eliminar \"${targetWs.name}\" y todos sus movimientos, categorías y fijos guardados en este dispositivo?"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = FinanceTheme.colors.textMuted
                 )
@@ -476,7 +477,7 @@ fun SpacesScreen(
                         contentColor = Color.White
                     ),
                     shape = FinanceTheme.inputShape
-                ) { Text("Eliminar") }
+                ) { Text(if (isRemoteShared) "Salir" else "Eliminar") }
             },
             dismissButton = {
                 OutlinedButton(onClick = { workspaceToDelete = null }, shape = FinanceTheme.inputShape) {
@@ -1074,13 +1075,11 @@ private fun JoinRemoteWorkspaceDialog(
 @Composable
 private fun MemberRow(
     member: WorkspaceMember,
-    isCurrentActor: Boolean,
     isOwner: Boolean,
     canManage: Boolean,
     avatarColor: Color,
     onChangeRole: (WorkspaceRole) -> Unit,
-    onRemove: () -> Unit,
-    onSelectAsActor: () -> Unit
+    onRemove: () -> Unit
 ) {
     var roleMenuExpanded by remember { mutableStateOf(false) }
 
@@ -1088,8 +1087,7 @@ private fun MemberRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isCurrentActor) FinanceTheme.colors.surfaceElevated else Color.Transparent)
-            .clickable(onClick = onSelectAsActor)
+            .background(if (isOwner) FinanceTheme.colors.surfaceElevated else Color.Transparent)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1122,12 +1120,11 @@ private fun MemberRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (isCurrentActor) {
-                    Icon(
-                        imageVector = Icons.Rounded.SwapHoriz,
-                        contentDescription = "Vista activa",
-                        tint = FinanceTheme.colors.accentContent,
-                        modifier = Modifier.size(16.dp)
+                if (isOwner) {
+                    StatusPill(
+                        text = "Tú",
+                        textColor = FinanceTheme.colors.accentContent,
+                        backgroundColor = FinanceTheme.colors.accentSoft
                     )
                 }
             }

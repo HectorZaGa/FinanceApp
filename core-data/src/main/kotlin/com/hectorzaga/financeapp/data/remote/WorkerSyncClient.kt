@@ -127,6 +127,36 @@ class WorkerSyncClient {
         }
     }
 
+    suspend fun leaveRoom(
+        baseUrl: String,
+        roomCode: String,
+        actorId: String,
+        actorName: String
+    ): Result<RoomStateResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = normalizeBaseUrl(baseUrl)
+            val cleanCode = extractInviteCode(roomCode)
+                ?: throw IllegalArgumentException("Código de sala inválido.")
+            val req = LeaveRoomRequest(
+                actorId = actorId,
+                actorName = actorName
+            )
+            val responseBody = httpRequest(
+                urlString = "$cleanBase/api/rooms/$cleanCode/leave",
+                method = "POST",
+                jsonPayload = json.encodeToString(req)
+            )
+            val parsed = json.decodeFromString<SyncResponse>(responseBody)
+            if (!parsed.ok || parsed.snapshot == null) {
+                throw IllegalStateException(parsed.error ?: "No se pudo salir del espacio.")
+            }
+            RoomStateResult(
+                revision = parsed.revision ?: 0,
+                snapshot = parsed.snapshot
+            )
+        }
+    }
+
     suspend fun syncWorkspace(
         baseUrl: String,
         roomCode: String,
@@ -263,6 +293,12 @@ private data class FetchInviteResponse(
     val invite: WireInvite? = null,
     val snapshot: WorkspaceSnapshot? = null,
     val error: String? = null
+)
+
+@Serializable
+private data class LeaveRoomRequest(
+    val actorId: String,
+    val actorName: String
 )
 
 @Serializable
