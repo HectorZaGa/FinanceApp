@@ -9,14 +9,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -31,17 +35,20 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,8 +58,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hectorzaga.financeapp.domain.model.NotificationPreferences
 import com.hectorzaga.financeapp.domain.model.ReminderRule
@@ -448,7 +457,7 @@ private fun ReminderRuleRowCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun ReminderRuleEditorDialog(
     initialRule: ReminderRule?,
@@ -471,38 +480,89 @@ private fun ReminderRuleEditorDialog(
         selectedDays
     }
     val canSave = effectiveDays != null
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = FinanceTheme.colors.surfaceCard,
-        title = {
-            Text(
-                text = if (initialRule == null) {
-                    if (isExpense) "Nuevo aviso de gasto fijo" else "Nuevo aviso de ingreso fijo"
-                } else {
-                    "Editar aviso"
-                },
-                style = MaterialTheme.typography.titleLarge,
-                color = FinanceTheme.colors.textPrimary
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        tonalElevation = 0.dp,
+        modifier = Modifier.statusBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Encabezado estilo sheet con ícono y resumen en vivo
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (ringAlarm) FinanceTheme.colors.pendingSoft
+                            else FinanceTheme.colors.accentSoft
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (ringAlarm) Icons.Rounded.Alarm else Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = if (ringAlarm) FinanceTheme.colors.pending else FinanceTheme.colors.accentContent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (initialRule == null) {
+                            if (isExpense) "Nuevo aviso de gasto fijo" else "Nuevo aviso de ingreso fijo"
+                        } else {
+                            "Editar aviso"
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = FinanceTheme.colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val summaryLine = if (effectiveDays != null) {
+                        val alarmSuffix = if (ringAlarm) " · Con alarma" else ""
+                        "${formatDaysBeforeLabel(effectiveDays)} · ${formatTime24(hour, minute)}$alarmSuffix"
+                    } else {
+                        "Ingresa una cantidad válida de días"
+                    }
+                    Text(
+                        text = summaryLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (effectiveDays != null) FinanceTheme.colors.accentContent else FinanceTheme.colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            HorizontalDivider(color = FinanceTheme.colors.outlineGhost)
+
+            // 1. Anticipación
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "¿Con cuánta anticipación avisar?",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = "ANTICIPACIÓN",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = FinanceTheme.colors.textMuted
                 )
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     presetDayOptions.forEach { (days, label) ->
                         FilterChip(
@@ -512,13 +572,13 @@ private fun ReminderRuleEditorDialog(
                                 selectedDays = days
                                 customDaysText = days.toString()
                             },
-                            label = { Text(label) }
+                            label = { Text(label, maxLines = 1) }
                         )
                     }
                     FilterChip(
                         selected = isCustomDays,
                         onClick = { isCustomDays = true },
-                        label = { Text("Personalizado") }
+                        label = { Text("Personalizado", maxLines = 1) }
                     )
                 }
 
@@ -538,10 +598,14 @@ private fun ReminderRuleEditorDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+            }
 
+            // 2. Hora del aviso
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "¿A qué hora?",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = "HORA DEL RECORDATORIO",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = FinanceTheme.colors.textMuted
                 )
 
@@ -550,7 +614,7 @@ private fun ReminderRuleEditorDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     presetHours.forEach { (h, m) ->
                         FilterChip(
@@ -559,63 +623,87 @@ private fun ReminderRuleEditorDialog(
                                 hour = h
                                 minute = m
                             },
-                            label = { Text(formatTime24(h, m)) }
+                            label = { Text(formatTime24(h, m), maxLines = 1) }
                         )
                     }
                 }
 
-                // Selector fino de Hora y Minuto
+                // Selector fino de Hora y Minuto con espacio amplio y controles cuadrados redondeados
                 Surface(
                     color = FinanceTheme.colors.surfaceElevated,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TimeStepperColumn(
                             label = "Hora",
                             value = String.format(Locale.US, "%02d", hour),
                             onDecrement = { hour = (hour + 23) % 24 },
-                            onIncrement = { hour = (hour + 1) % 24 }
+                            onIncrement = { hour = (hour + 1) % 24 },
+                            modifier = Modifier.weight(1f)
                         )
                         Text(
                             text = ":",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
-                            color = FinanceTheme.colors.textPrimary
+                            color = FinanceTheme.colors.textMuted,
+                            modifier = Modifier.padding(top = 14.dp)
                         )
                         TimeStepperColumn(
                             label = "Minuto",
                             value = String.format(Locale.US, "%02d", minute),
                             onDecrement = { minute = (minute + 55) % 60 },
-                            onIncrement = { minute = (minute + 5) % 60 }
+                            onIncrement = { minute = (minute + 5) % 60 },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
+            }
 
-                // Toggle opcional de alarma sonora para este aviso
-                Surface(
-                    color = FinanceTheme.colors.surfaceElevated,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+            // 3. Toggle opcional de alarma sonora para este aviso
+            Surface(
+                onClick = { ringAlarm = !ringAlarm },
+                color = if (ringAlarm) {
+                    FinanceTheme.colors.pendingSoft.copy(alpha = 0.45f)
+                } else {
+                    FinanceTheme.colors.surfaceElevated
+                },
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (ringAlarm) FinanceTheme.colors.pending.copy(alpha = 0.6f)
+                    else FinanceTheme.colors.outlineGhost
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { ringAlarm = !ringAlarm }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (ringAlarm) FinanceTheme.colors.pendingSoft
+                                    else FinanceTheme.colors.surfaceCard
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Alarm,
@@ -623,57 +711,76 @@ private fun ReminderRuleEditorDialog(
                                 tint = if (ringAlarm) FinanceTheme.colors.pending else FinanceTheme.colors.textMuted,
                                 modifier = Modifier.size(20.dp)
                             )
-                            Column {
-                                Text(
-                                    text = "Sonar alarma",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = FinanceTheme.colors.textPrimary
-                                )
-                                Text(
-                                    text = "Además de la notificación, reproduce sonido de alarma y vibración.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = FinanceTheme.colors.textMuted
-                                )
-                            }
                         }
-                        Switch(
-                            checked = ringAlarm,
-                            onCheckedChange = { ringAlarm = it },
-                            colors = FinanceTheme.switchColors()
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Sonar alarma",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = FinanceTheme.colors.textPrimary
+                            )
+                            Text(
+                                text = "Reproduce sonido de alarma y vibración además de la notificación.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = FinanceTheme.colors.textMuted
+                            )
+                        }
                     }
-                }
-
-                if (effectiveDays != null) {
-                    val alarmSuffix = if (ringAlarm) " + alarma" else ""
-                    Text(
-                        text = "Resumen: ${formatDaysBeforeLabel(effectiveDays)} a las ${formatTime24(hour, minute)}$alarmSuffix",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = FinanceTheme.colors.accentContent
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = ringAlarm,
+                        onCheckedChange = { ringAlarm = it },
+                        colors = FinanceTheme.switchColors()
                     )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val d = effectiveDays ?: return@Button
-                    onSave(d, hour, minute, ringAlarm)
-                },
-                enabled = canSave,
-                colors = FinanceTheme.filledButtonColors(),
-                border = FinanceTheme.filledButtonBorder(),
-                shape = FinanceTheme.inputShape
+
+            // Acciones uniformes de ancho completo
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Guardar")
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss, shape = FinanceTheme.inputShape) {
-                Text("Cancelar")
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = FinanceTheme.inputShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    Text(
+                        text = "Cancelar",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Button(
+                    onClick = {
+                        val d = effectiveDays ?: return@Button
+                        onSave(d, hour, minute, ringAlarm)
+                    },
+                    enabled = canSave,
+                    colors = FinanceTheme.filledButtonColors(),
+                    border = FinanceTheme.filledButtonBorder(),
+                    shape = FinanceTheme.inputShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .fillMaxHeight()
+                ) {
+                    Text(
+                        text = "Guardar",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -681,52 +788,62 @@ private fun TimeStepperColumn(
     label: String,
     value: String,
     onDecrement: () -> Unit,
-    onIncrement: () -> Unit
+    onIncrement: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = FinanceTheme.colors.textMuted
         )
-        Spacer(modifier = Modifier.height(4.dp))
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            IconButton(
+            Surface(
                 onClick = onDecrement,
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(FinanceTheme.colors.surfaceCard)
+                color = FinanceTheme.colors.surfaceCard,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
+                modifier = Modifier.size(36.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Remove,
-                    contentDescription = "Disminuir $label",
-                    tint = FinanceTheme.colors.textPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Remove,
+                        contentDescription = "Disminuir $label",
+                        tint = FinanceTheme.colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.headlineSmall,
+                fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 color = FinanceTheme.colors.textPrimary
             )
-            IconButton(
+            Surface(
                 onClick = onIncrement,
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(FinanceTheme.colors.surfaceCard)
+                color = FinanceTheme.colors.surfaceCard,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, FinanceTheme.colors.outlineGhost),
+                modifier = Modifier.size(36.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Aumentar $label",
-                    tint = FinanceTheme.colors.textPrimary,
-                    modifier = Modifier.size(16.dp)
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Aumentar $label",
+                        tint = FinanceTheme.colors.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }

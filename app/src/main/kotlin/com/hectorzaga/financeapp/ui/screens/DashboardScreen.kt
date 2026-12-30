@@ -488,6 +488,8 @@ fun DashboardScreen(
                                     progress = { (item.sharePercent / 100f).coerceIn(0f, 1f) },
                                     color = catColor,
                                     trackColor = FinanceTheme.colors.surfaceElevated,
+                                    gapSize = 0.dp,
+                                    drawStopIndicator = {},
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(6.dp)
@@ -763,6 +765,8 @@ private fun HorizontalMetricBar(
             progress = { fraction },
             color = barColor,
             trackColor = FinanceTheme.colors.surfaceElevated,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
             modifier = Modifier
                 .fillMaxWidth()
                 .height(6.dp)

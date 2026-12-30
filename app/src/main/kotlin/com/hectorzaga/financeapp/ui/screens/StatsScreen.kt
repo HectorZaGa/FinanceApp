@@ -308,6 +308,8 @@ fun StatsScreen(
                         progress = { (savingsRate / 100f).coerceIn(0f, 1f) },
                         color = if (savingsRate >= 0f) FinanceTheme.colors.positive else FinanceTheme.colors.negative,
                         trackColor = FinanceTheme.colors.surfaceElevated,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
@@ -434,6 +436,8 @@ fun StatsScreen(
                                     progress = { (point.incomeCents.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f) },
                                     color = FinanceTheme.colors.accent,
                                     trackColor = FinanceTheme.colors.surfaceElevated,
+                                    gapSize = 0.dp,
+                                    drawStopIndicator = {},
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(5.dp)
@@ -443,6 +447,8 @@ fun StatsScreen(
                                     progress = { (point.expenseCents.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f) },
                                     color = FinanceTheme.colors.negative,
                                     trackColor = FinanceTheme.colors.surfaceElevated,
+                                    gapSize = 0.dp,
+                                    drawStopIndicator = {},
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(5.dp)
@@ -511,6 +517,8 @@ fun StatsScreen(
                                     progress = { (item.sharePercent / 100f).coerceIn(0f, 1f) },
                                     color = catColor,
                                     trackColor = FinanceTheme.colors.surfaceElevated,
+                                    gapSize = 0.dp,
+                                    drawStopIndicator = {},
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(6.dp)

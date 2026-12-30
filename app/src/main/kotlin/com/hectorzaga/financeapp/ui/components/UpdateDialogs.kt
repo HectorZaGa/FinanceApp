@@ -164,6 +164,8 @@ fun UpdateAvailableDialog(
                             progress = { progress.coerceIn(0f, 1f) },
                             color = colors.accent,
                             trackColor = colors.surfaceElevated,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
