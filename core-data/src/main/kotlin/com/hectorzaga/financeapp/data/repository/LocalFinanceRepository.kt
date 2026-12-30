@@ -1375,7 +1375,7 @@ class LocalFinanceRepository(
                     displayName = localDisplayName,
                     avatarIconKey = cleanIcon
                 )
-            } else if (localUserId !in removedSet) {
+            } else if (localUserId !in removedSet && (isJoiningViaInvite || remoteInviteCode == null)) {
                 activeMembersFromSnapshot += WorkspaceMember(
                     workspaceId = ws.id,
                     userId = localUserId,
@@ -1384,6 +1384,17 @@ class LocalFinanceRepository(
                     joinedAtMillis = now,
                     avatarIconKey = cleanIcon
                 )
+            }
+
+            // Si viene de sincronización remota, alinear la lista local de miembros exactamente por UID con el servidor
+            if (remoteInviteCode != null) {
+                val activeUids = activeMembersFromSnapshot.map { it.userId }.toSet()
+                val existingLocalMembers = dao.getMembersOnce(ws.id)
+                for (localMember in existingLocalMembers) {
+                    if (localMember.userId !in activeUids) {
+                        dao.deleteMember(ws.id, localMember.userId)
+                    }
+                }
             }
 
             dao.insertMembers(

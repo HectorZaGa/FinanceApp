@@ -154,10 +154,9 @@ class FinanceAppViewModel(
         preferences.userProfile,
         preferences.themePreferences,
         workspacesFlow,
-        activeWorkspaceFlow,
-        preferences.activeActorOverrideUserId
-    ) { profile, theme, workspaces, activeWs, actorOverride ->
-        BaseSlice(profile, theme, workspaces, activeWs, actorOverride)
+        activeWorkspaceFlow
+    ) { profile, theme, workspaces, activeWs ->
+        BaseSlice(profile, theme, workspaces, activeWs)
     }
 
     private val coreDataFlow = combine(
@@ -195,10 +194,17 @@ class FinanceAppViewModel(
         recurringDataFlow,
         syncStateFlow
     ) { base, core, rec, sync ->
-        val activeUserId = base.actorOverrideUserId ?: base.profile.userId
-        val activeMember = core.members.firstOrNull { it.userId == activeUserId }
-            ?: core.members.firstOrNull { it.userId == base.profile.userId }
-            ?: core.members.firstOrNull()
+        val activeMember = core.members.firstOrNull { it.userId == base.profile.userId }
+            ?: base.activeWorkspace?.let { ws ->
+                WorkspaceMember(
+                    workspaceId = ws.id,
+                    userId = base.profile.userId,
+                    displayName = base.profile.displayName,
+                    role = if (ws.createdBy == base.profile.userId) WorkspaceRole.ADMIN else WorkspaceRole.VIEWER,
+                    joinedAtMillis = ws.createdAtMillis,
+                    avatarIconKey = base.profile.avatarIconKey
+                )
+            }
         val pendingCount = core.transactions.count { it.approvalStatus == ApprovalStatus.PENDING_APPROVAL }
 
         FinanceAppUiState(
@@ -300,7 +306,8 @@ class FinanceAppViewModel(
             result.onSuccess { remote ->
                 val lastRev = lastKnownRevisionByRoom[roomCode]
                 if (lastRev == null || remote.revision != lastRev) {
-                    val previousMemberIds = state.members.map { it.userId }.toSet()
+                    val previousMembersById = state.members.associateBy { it.userId }
+                    val previousMemberIds = previousMembersById.keys
                     val removedIds = remote.snapshot.removedMemberIds.toSet()
                     repository.importOrMergeWorkspaceSnapshot(
                         snapshot = remote.snapshot,
@@ -312,14 +319,27 @@ class FinanceAppViewModel(
                     )
                     lastKnownRevisionByRoom[roomCode] = remote.revision
 
-                    val newMembers = remote.snapshot.members.filter {
-                        it.userId !in previousMemberIds &&
-                            it.userId !in removedIds &&
-                            it.userId != state.localProfile.userId
-                    }
-                    if (lastRev != null && newMembers.isNotEmpty()) {
-                        val names = newMembers.joinToString(", ") { it.displayName }
-                        _messages.tryEmit("Se unió $names al espacio")
+                    if (lastRev != null && state.localProfile.userId in removedIds) {
+                        _messages.tryEmit("Ya no formas parte de \"${ws.name}\"")
+                    } else if (lastRev != null) {
+                        val newMembers = remote.snapshot.members.filter {
+                            it.userId !in previousMemberIds &&
+                                it.userId !in removedIds &&
+                                it.userId != state.localProfile.userId
+                        }
+                        if (newMembers.isNotEmpty()) {
+                            val names = newMembers.joinToString(", ") { it.displayName }
+                            _messages.tryEmit("Se unió $names al espacio")
+                        } else {
+                            val currentIds = remote.snapshot.members.map { it.userId }.toSet()
+                            val departed = previousMembersById.values.filter {
+                                it.userId !in currentIds && it.userId != state.localProfile.userId
+                            }
+                            if (departed.isNotEmpty()) {
+                                val names = departed.joinToString(", ") { it.displayName }
+                                _messages.tryEmit("$names salió del espacio")
+                            }
+                        }
                     }
                 }
             }
@@ -373,20 +393,46 @@ class FinanceAppViewModel(
 
     fun deleteWorkspace(workspaceId: String) {
         val state = uiState.value
-        if (state.workspaces.size <= 1) {
+        val target = state.workspaces.firstOrNull { it.id == workspaceId } ?: return
+        val isRemoteShared = !target.inviteCode.isNullOrBlank()
+        if (state.workspaces.size <= 1 && !isRemoteShared) {
             _messages.tryEmit("Debes mantener al menos un espacio financiero.")
             return
         }
-        val target = state.workspaces.firstOrNull { it.id == workspaceId } ?: return
-        val remaining = state.workspaces.firstOrNull { it.id != workspaceId } ?: return
+        val profile = preferences.userProfile.value
         viewModelScope.launch {
             runCatching {
+                val roomCode = target.inviteCode
+                if (!roomCode.isNullOrBlank()) {
+                    // Notificar al servidor por UID que este usuario salió del espacio para que desaparezca en todos los dispositivos
+                    syncClient.leaveRoom(
+                        baseUrl = state.workerBaseUrl,
+                        roomCode = roomCode,
+                        actorId = profile.userId,
+                        actorName = profile.displayName
+                    )
+                    lastKnownRevisionByRoom.remove(roomCode)
+                }
+
+                val fallbackId = state.workspaces.firstOrNull { it.id != workspaceId }?.id
+                    ?: repository.createWorkspace(
+                        name = "Personal",
+                        currency = CurrencyCode.PEN,
+                        isShared = false,
+                        ownerUserId = profile.userId,
+                        ownerName = profile.displayName,
+                        ownerAvatarIconKey = profile.avatarIconKey
+                    ).id
+
                 repository.deleteWorkspace(workspaceId)
                 if (state.activeWorkspace?.id == workspaceId) {
-                    preferences.setActiveWorkspaceId(remaining.id)
+                    preferences.setActiveWorkspaceId(fallbackId)
                 }
             }.onSuccess {
-                _messages.tryEmit("Espacio \"${target.name}\" eliminado")
+                _messages.tryEmit(
+                    if (isRemoteShared) "Saliste de \"${target.name}\""
+                    else "Espacio \"${target.name}\" eliminado"
+                )
             }.onFailure { err ->
                 _messages.tryEmit("No se pudo eliminar el espacio: ${err.message}")
             }
@@ -440,16 +486,8 @@ class FinanceAppViewModel(
                 actorId = actor.userId,
                 actorName = actor.displayName
             )
-            if (preferences.activeActorOverrideUserId.value == targetUserId) {
-                preferences.setActiveActorOverride(null)
-            }
             scheduleAutoSync()
         }
-    }
-
-    fun switchActiveActor(userId: String) {
-        val ownId = preferences.userProfile.value.userId
-        preferences.setActiveActorOverride(if (userId == ownId) null else userId)
     }
 
     // Categorías
@@ -1328,8 +1366,7 @@ class FinanceAppViewModel(
         val profile: LocalUserProfile,
         val theme: AppThemePreferences,
         val workspaces: List<Workspace>,
-        val activeWorkspace: Workspace?,
-        val actorOverrideUserId: String?
+        val activeWorkspace: Workspace?
     )
 
     private data class CoreSlice(

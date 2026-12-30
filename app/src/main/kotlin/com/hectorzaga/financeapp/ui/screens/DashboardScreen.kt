@@ -349,10 +349,10 @@ fun DashboardScreen(
                 FinanceCard(onClick = onOpenRecurring) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Obligaciones recurrentes del mes",
                                 style = MaterialTheme.typography.labelMedium,
@@ -488,6 +488,8 @@ fun DashboardScreen(
                                     progress = { (item.sharePercent / 100f).coerceIn(0f, 1f) },
                                     color = catColor,
                                     trackColor = FinanceTheme.colors.surfaceElevated,
+                                    gapSize = 0.dp,
+                                    drawStopIndicator = {},
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(6.dp)
@@ -763,6 +765,8 @@ private fun HorizontalMetricBar(
             progress = { fraction },
             color = barColor,
             trackColor = FinanceTheme.colors.surfaceElevated,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
             modifier = Modifier
                 .fillMaxWidth()
                 .height(6.dp)

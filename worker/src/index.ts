@@ -277,6 +277,16 @@ export default {
       if (request.method === "GET" && action === "state") {
         return stub.getState();
       }
+      if (request.method === "POST" && action === "leave") {
+        const body = (await request.json().catch(() => null)) as {
+          actorId?: string;
+          actorName?: string;
+        } | null;
+        if (!body || !body.actorId) {
+          return jsonResponse({ ok: false, error: "Payload de salida inválido." }, 400);
+        }
+        return stub.leaveRoom(body.actorId, body.actorName || "Usuario");
+      }
       if (request.method === "POST" && action === "sync") {
         const body = (await request.json().catch(() => null)) as {
           actorId?: string;
@@ -386,6 +396,58 @@ export class WorkspaceHub extends DurableObject<Env> {
     });
   }
 
+  async leaveRoom(actorId: string, actorName: string): Promise<Response> {
+    const now = Date.now();
+    const state = await this.ctx.storage.get<RoomState>(this.STORAGE_KEY);
+    if (!state) {
+      return jsonResponse({ ok: false, error: "Espacio compartido no encontrado." }, 404);
+    }
+
+    const leavingMember = state.snapshot.members.find((m) => m.userId === actorId);
+    const displayName = leavingMember?.displayName || actorName || "Usuario";
+    const remainingMembers = state.snapshot.members.filter((m) => m.userId !== actorId);
+    const removedSet = new Set<string>(state.snapshot.removedMemberIds || []);
+    removedSet.add(actorId);
+
+    const leaveLog = {
+      id: crypto.randomUUID(),
+      workspaceId: state.snapshot.workspace.id,
+      actorId,
+      actorName: displayName,
+      entityType: "member",
+      entityId: actorId,
+      action: "left",
+      summary: `${displayName} salió del espacio`,
+      createdAtMillis: now,
+    };
+
+    const updatedLogs = [leaveLog, ...(state.snapshot.activityLogs || [])].slice(0, 100);
+    const nextSnapshot: WorkspaceSnapshot = {
+      ...state.snapshot,
+      exportedAtMillis: now,
+      members: remainingMembers,
+      removedMemberIds: Array.from(removedSet),
+      activityLogs: updatedLogs,
+    };
+
+    const nextState: RoomState = {
+      ...state,
+      revision: state.revision + 1,
+      snapshot: nextSnapshot,
+      updatedAtMillis: now,
+    };
+
+    await this.ctx.storage.put(this.STORAGE_KEY, nextState);
+
+    return jsonResponse({
+      ok: true,
+      code: nextState.code,
+      revision: nextState.revision,
+      updatedAtMillis: nextState.updatedAtMillis,
+      snapshot: nextState.snapshot,
+    });
+  }
+
   async syncSnapshot(
     actorId: string,
     actorName: string,
@@ -397,6 +459,18 @@ export class WorkspaceHub extends DurableObject<Env> {
     const state = await this.ctx.storage.get<RoomState>(this.STORAGE_KEY);
     if (!state) {
       return jsonResponse({ ok: false, error: "Espacio compartido no encontrado." }, 404);
+    }
+
+    // Si el usuario fue eliminado o salió del espacio y no se está uniendo explícitamente, no puede reactivarse ni sobrescribir
+    const existingRemoved = new Set<string>(state.snapshot.removedMemberIds || []);
+    if (!isJoin && existingRemoved.has(actorId)) {
+      return jsonResponse({
+        ok: true,
+        code: state.code,
+        revision: state.revision,
+        updatedAtMillis: state.updatedAtMillis,
+        snapshot: state.snapshot,
+      });
     }
 
     const memberRecord = state.snapshot.members.find((m) => m.userId === actorId);

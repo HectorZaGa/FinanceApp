@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.LocaleList
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -16,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -74,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -90,6 +93,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -248,6 +252,9 @@ class MainActivity : ComponentActivity() {
                     FinanceAppRoot(
                         uiState = uiState,
                         viewModel = viewModel,
+                        onApplySystemBars = { isDark, navBarColorArgb ->
+                            applySystemBarStyles(isDark = isDark, navBarColorArgb = navBarColorArgb)
+                        },
                         onExitApp = { finish() }
                     )
                 }
@@ -265,6 +272,31 @@ class MainActivity : ComponentActivity() {
         val dataString = intent?.dataString ?: return
         val extracted = WorkerSyncClient.extractInviteCode(dataString) ?: return
         pendingDeepLinkCode = extracted
+    }
+
+    private fun applySystemBarStyles(isDark: Boolean, navBarColorArgb: Int) {
+        enableEdgeToEdge(
+            statusBarStyle = if (isDark) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (isDark) {
+                SystemBarStyle.dark(navBarColorArgb)
+            } else {
+                SystemBarStyle.light(navBarColorArgb, navBarColorArgb)
+            }
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = navBarColorArgb
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isDark
+            isAppearanceLightNavigationBars = !isDark
+        }
     }
 
     private fun requestNotificationsIfNeeded() {
@@ -287,6 +319,7 @@ class MainActivity : ComponentActivity() {
 private fun FinanceAppRoot(
     uiState: FinanceAppUiState,
     viewModel: FinanceAppViewModel,
+    onApplySystemBars: (isDark: Boolean, navBarColorArgb: Int) -> Unit,
     onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
@@ -296,6 +329,13 @@ private fun FinanceAppRoot(
     val recurringDraft by viewModel.recurringDraft.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.DASHBOARD.ordinal) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    val themeColors = FinanceTheme.colors
+    val navBarColor = if (showSettings) themeColors.canvas else themeColors.surfaceCard
+    val isDarkSystemBars = themeColors.isDarkTheme
+    SideEffect {
+        onApplySystemBars(isDarkSystemBars, navBarColor.toArgb())
+    }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
     var showCreateWorkspaceDialog by remember { mutableStateOf(false) }
     var movementsFilterRequest by remember { mutableStateOf<Pair<MovementFilterTab, Int>?>(null) }
@@ -460,7 +500,6 @@ private fun FinanceAppRoot(
                             onDeleteWorkspace = viewModel::deleteWorkspace,
                             onUpdateMemberRole = viewModel::updateMemberRole,
                             onRemoveMember = viewModel::removeMember,
-                            onSwitchActiveActor = viewModel::switchActiveActor,
                             onCreateRemoteInvite = viewModel::createRemoteInvite,
                             onDismissInviteLink = viewModel::dismissInviteLink,
                             onResolveRemoteInvite = viewModel::resolveRemoteInvite,

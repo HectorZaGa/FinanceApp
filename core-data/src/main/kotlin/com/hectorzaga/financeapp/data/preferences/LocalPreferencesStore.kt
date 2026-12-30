@@ -35,9 +35,6 @@ class LocalPreferencesStore(context: Context) {
     private val _activeWorkspaceId = MutableStateFlow(prefs.getString(KEY_ACTIVE_WORKSPACE_ID, null))
     val activeWorkspaceId: StateFlow<String?> = _activeWorkspaceId.asStateFlow()
 
-    private val _activeActorOverrideUserId = MutableStateFlow<String?>(null)
-    val activeActorOverrideUserId: StateFlow<String?> = _activeActorOverrideUserId.asStateFlow()
-
     private val _workerBaseUrl = MutableStateFlow(
         prefs.getString(KEY_WORKER_BASE_URL, null)?.takeIf { it.isNotBlank() }
             ?: DEFAULT_WORKER_URL
@@ -182,11 +179,6 @@ class LocalPreferencesStore(context: Context) {
     fun setActiveWorkspaceId(workspaceId: String) {
         prefs.edit().putString(KEY_ACTIVE_WORKSPACE_ID, workspaceId).apply()
         _activeWorkspaceId.value = workspaceId
-        _activeActorOverrideUserId.value = null
-    }
-
-    fun setActiveActorOverride(userId: String?) {
-        _activeActorOverrideUserId.value = userId
     }
 
     fun updateWorkerBaseUrl(url: String) {

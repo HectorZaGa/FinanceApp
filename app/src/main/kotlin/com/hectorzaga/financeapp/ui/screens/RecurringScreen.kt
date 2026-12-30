@@ -667,6 +667,8 @@ private fun OccurrenceRowCard(
                 progress = { progress },
                 color = if (occurrence.status == OccurrenceStatus.PAID) FinanceTheme.colors.positive else FinanceTheme.colors.pending,
                 trackColor = FinanceTheme.colors.surfaceElevated,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
