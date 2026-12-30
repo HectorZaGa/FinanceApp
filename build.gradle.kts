@@ -59,21 +59,25 @@ val rawStoreFileFromLines: String? = if (keystoreFile.exists()) {
     null
 }
 val financeKeystoreFile: String? = listOfNotNull(
+    System.getenv("ANDROID_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() },
     System.getenv("FINANCE_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() },
     keystoreProps.getProperty("storeFile")?.trim()?.takeIf { it.isNotEmpty() },
     rawStoreFileFromLines?.replace('\\', '/')?.takeIf { it.isNotEmpty() },
     rawStoreFileFromLines
 ).firstOrNull { rootProject.file(it).exists() }
 val financeKeystorePassword: String? = (
-    System.getenv("FINANCE_KEYSTORE_PASSWORD")
+    System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        ?: System.getenv("FINANCE_KEYSTORE_PASSWORD")
         ?: keystoreProps.getProperty("storePassword")
     )?.takeIf { it.isNotEmpty() }
 val financeKeyAlias: String? = (
-    System.getenv("FINANCE_KEY_ALIAS")
+    System.getenv("ANDROID_KEY_ALIAS")
+        ?: System.getenv("FINANCE_KEY_ALIAS")
         ?: keystoreProps.getProperty("keyAlias")
     )?.trim()?.takeIf { it.isNotEmpty() }
 val financeKeyPassword: String? = (
-    System.getenv("FINANCE_KEY_PASSWORD")
+    System.getenv("ANDROID_KEY_PASSWORD")
+        ?: System.getenv("FINANCE_KEY_PASSWORD")
         ?: keystoreProps.getProperty("keyPassword")
     )?.takeIf { it.isNotEmpty() }
 

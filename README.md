@@ -63,7 +63,7 @@ Desde la app Android puedes comprobar la conexión en **Configuración → Servi
 ## Versionado, Releases y Actualizaciones (GitHub Actions)
 
 - El repositorio usa `.githooks/post-commit` (`git config --local core.hooksPath .githooks`) para excluirlo del hook global de auto-versionado.
-- El versionado SemVer (`version.properties`), los tags `vX.Y.Z`, checksums `SHA256SUMS.txt` y la publicación de APKs se gestionan desde `.github/workflows/release.yml` en cada `push` a `main` o vía `workflow_dispatch`.
+- El versionado SemVer (`version.properties`), los tags `vX.Y.Z`, checksums `SHA256SUMS.txt` y la publicación de APKs se gestionan desde `.github/workflows/release.yml` mediante `Frankie-Development/workflows` (pipeline de 4 etapas con respaldo local) en cada `push` a `main` o vía `workflow_dispatch`.
 - **Permisos requeridos en GitHub:** *Settings → Actions → General → Workflow permissions → Read and write permissions*.
 - **Secrets opcionales de firma Release:** `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` (necesarios para actualizaciones OTA sin desinstalar).
 - La app incluye actualización automática desde GitHub Releases (`AppUpdateManager.kt`, ID numérico `1518331920`) accesible desde **Configuración → Actualizaciones (GitHub)**.
