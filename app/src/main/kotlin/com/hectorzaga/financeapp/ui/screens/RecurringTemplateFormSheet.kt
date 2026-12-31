@@ -485,23 +485,33 @@ fun RecurringTemplateFormSheet(
                 ) {
                     availableCategories.forEach { cat ->
                         val catColor = CategoryIconHelper.parseColor(cat.colorHex)
+                        val isSelected = cat.id == selectedCategoryId
                         FilterChip(
-                            selected = cat.id == selectedCategoryId,
+                            selected = isSelected,
                             onClick = { selectedCategoryId = cat.id },
                             leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(catColor.copy(alpha = 0.22f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                                if (isSelected) {
                                     Icon(
                                         imageVector = CategoryIconHelper.iconFor(cat.iconKey),
                                         contentDescription = null,
-                                        tint = catColor,
-                                        modifier = Modifier.size(13.dp)
+                                        tint = FinanceTheme.colors.onAccent,
+                                        modifier = Modifier.size(16.dp)
                                     )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(catColor.copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = CategoryIconHelper.iconFor(cat.iconKey),
+                                            contentDescription = null,
+                                            tint = catColor,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
                                 }
                             },
                             label = { Text(cat.name) }
