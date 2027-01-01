@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package com.hectorzaga.financeapp.data.local.entity
 
 import androidx.room.Entity

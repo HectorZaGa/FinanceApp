@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package com.hectorzaga.financeapp.ui.theme
 
 import androidx.compose.ui.graphics.Color

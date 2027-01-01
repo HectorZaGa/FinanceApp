@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package com.hectorzaga.financeapp.domain.rules
 
 import com.hectorzaga.financeapp.domain.model.ApprovalStatus

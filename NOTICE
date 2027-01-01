@@ -1,0 +1,37 @@
+FinanceApp
+Copyright (C) 2027 HectorZaGa
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, version 3 of the License.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+================================================================================
+Third-Party Software Notices and Attributions
+================================================================================
+
+This project incorporates the following third-party libraries and SDKs:
+
+1. AndroidX, Jetpack Compose & Room (Core, Lifecycle, Activity, Fragment, WorkManager, Compose UI, Material 3, Room)
+   Copyright (C) The Android Open Source Project
+   License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+2. Kotlin & Kotlinx (Coroutines, Serialization)
+   Copyright (C) JetBrains s.r.o. and Kotlin Programming Language contributors
+   License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+3. ZXing (zxing-core)
+   Copyright (C) ZXing authors
+   License: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+   Repository: https://github.com/zxing/zxing
+
+4. Google ML Kit (Text Recognition) & Google Play Services (Code Scanner)
+   Copyright (C) Google LLC
+   Governed by the ML Kit Terms of Service and Google APIs Terms of Service.
