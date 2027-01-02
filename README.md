@@ -14,10 +14,11 @@
 [![Build](https://img.shields.io/github/actions/workflow/status/HectorZaGa/FinanceApp/release.yml?branch=main&style=for-the-badge&label=Release%20APK&labelColor=0d1117)](https://github.com/HectorZaGa/FinanceApp/actions/workflows/release.yml)
 [![Descargas](https://img.shields.io/github/downloads/HectorZaGa/FinanceApp/total?style=for-the-badge&label=Descargas&color=1D4ED8&labelColor=0d1117)](https://github.com/HectorZaGa/FinanceApp/releases)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=0d1117)](https://github.com/HectorZaGa/FinanceApp/releases/latest)
+[![Licencia](https://img.shields.io/badge/Licencia-GPL--3.0-blue?style=for-the-badge&labelColor=0d1117)](LICENSE)
 
 <br/>
 
-[**Descarga**](#descarga) · [**Características**](#caracteristicas) · [**Compilación**](#compilacion) · [**Releases**](#releases)
+[**Características**](#caracteristicas) · [**Descarga**](#descarga) · [**Compilación**](#compilacion) · [**Releases**](#releases) · [**Licencia**](#licencia)
 
 <br/>
 
@@ -76,7 +77,7 @@
 
 <br/>
 
-Descarga el último APK firmado (`arm64-v8a`, `armeabi-v7a`, `x86_64` o universal) desde la página de [Releases](https://github.com/HectorZaGa/FinanceApp/releases).
+Descarga el último APK firmado (`arm64-v8a`, `armeabi-v7a`, `x86_64` o universal) desde la página de [Releases](https://github.com/HectorZaGa/FinanceApp/releases/latest).
 
 Para la instalación manual (*sideload*) o actualizaciones OTA, habilita **"Instalar aplicaciones desconocidas"** en Android cuando el sistema lo solicite.
 
@@ -100,7 +101,7 @@ Para la instalación manual (*sideload*) o actualizaciones OTA, habilita **"Inst
 
 ```powershell
 # Apuntar JAVA_HOME a JDK 21 si el global usa otra versión
-$env:JAVA_HOME = "C:\Users\hecto\.jdks\jbr-21.0.11"
+$env:JAVA_HOME = "C:\ruta\a\tu\jdk-21"
 
 # Pruebas unitarias (dominio + datos)
 .\gradlew.bat :core-domain:test :core-data:testDebugUnitTest --no-daemon
@@ -129,3 +130,15 @@ npm run deploy
 - Este repositorio está excluido del hook global (`core.hooksPath = .githooks`).
 - El versionado SemVer (`version.properties`), los tags `vX.Y.Z`, las notas limpias de actualización, los APKs con `SHA256SUMS.txt` y la publicación de GitHub Releases se gestionan automáticamente en [`.github/workflows/release.yml`](.github/workflows/release.yml) mediante `Frankie-Devs/workflows` (pipeline de 4 etapas con respaldo local) al hacer merge en `main`.
 - La firma fija de Release usa `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD` en GitHub Secrets (o `keystore.properties` en local).
+
+---
+
+<div align="center">
+
+<h1><a id="licencia"></a>Licencia</h1>
+
+</div>
+
+Copyright © 2027 **HectorZaGa**.
+
+Este proyecto se distribuye bajo la licencia **GNU General Public License v3.0 (GPL-3.0)**. Consulta el archivo [`LICENSE`](LICENSE) para los términos completos y [`NOTICE`](NOTICE) para las atribuciones de librerías de terceros.

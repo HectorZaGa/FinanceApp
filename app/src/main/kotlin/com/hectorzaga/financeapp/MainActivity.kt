@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 package com.hectorzaga.financeapp
 
 import android.Manifest
@@ -105,6 +107,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hectorzaga.financeapp.data.remote.WorkerSyncClient
+import com.hectorzaga.financeapp.domain.model.ApprovalStatus
 import com.hectorzaga.financeapp.domain.model.CurrencyCode
 import com.hectorzaga.financeapp.domain.model.ThemeMode
 import com.hectorzaga.financeapp.domain.model.WorkspaceRole
@@ -113,6 +116,7 @@ import com.hectorzaga.financeapp.ui.FinanceAppUiState
 import com.hectorzaga.financeapp.ui.FinanceAppViewModel
 import com.hectorzaga.financeapp.ui.components.FinanceSlidingNavigationBar
 import com.hectorzaga.financeapp.ui.components.NavTabItem
+import com.hectorzaga.financeapp.ui.components.PendingApprovalsSheet
 import com.hectorzaga.financeapp.ui.components.StatusPill
 import com.hectorzaga.financeapp.ui.components.UpdateAvailableDialog
 import com.hectorzaga.financeapp.ui.screens.DashboardScreen
@@ -327,8 +331,44 @@ private fun FinanceAppRoot(
     val updateState by AppUpdateManager.state.collectAsState()
     val transactionDraft by viewModel.transactionDraft.collectAsState()
     val recurringDraft by viewModel.recurringDraft.collectAsState()
+    val pendingApprovalsPromptArmed by viewModel.pendingApprovalsPromptArmed.collectAsState()
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(MainTab.DASHBOARD.ordinal) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showPendingApprovalsSheet by remember { mutableStateOf(false) }
+
+    val canApproveRecords = uiState.activeMember?.role?.canApproveRecords == true
+    val pendingTransactions = remember(uiState.transactions) {
+        uiState.transactions.filter { it.approvalStatus == ApprovalStatus.PENDING_APPROVAL }
+    }
+
+    LaunchedEffect(
+        pendingApprovalsPromptArmed,
+        uiState.isReady,
+        canApproveRecords,
+        pendingTransactions.size,
+        showSettings,
+        updateState.showModal,
+        uiState.pendingInvitePreview
+    ) {
+        if (
+            pendingApprovalsPromptArmed &&
+            uiState.isReady &&
+            canApproveRecords &&
+            pendingTransactions.isNotEmpty() &&
+            !showSettings &&
+            !updateState.showModal &&
+            uiState.pendingInvitePreview == null
+        ) {
+            showPendingApprovalsSheet = true
+            viewModel.consumePendingApprovalsPrompt()
+        }
+    }
+
+    LaunchedEffect(canApproveRecords, pendingTransactions.isEmpty()) {
+        if (!canApproveRecords || pendingTransactions.isEmpty()) {
+            showPendingApprovalsSheet = false
+        }
+    }
 
     val themeColors = FinanceTheme.colors
     val navBarColor = if (showSettings) themeColors.canvas else themeColors.surfaceCard
@@ -564,6 +604,29 @@ private fun FinanceAppRoot(
             }
         }
     )
+
+    if (showPendingApprovalsSheet && canApproveRecords && pendingTransactions.isNotEmpty()) {
+        val ws = uiState.activeWorkspace
+        if (ws != null) {
+            val categoriesById = remember(uiState.categories) {
+                uiState.categories.associateBy { it.id }
+            }
+            val methodsById = remember(uiState.paymentMethods) {
+                uiState.paymentMethods.associateBy { it.id }
+            }
+            PendingApprovalsSheet(
+                workspaceName = ws.name,
+                currency = ws.currency,
+                pendingTransactions = pendingTransactions,
+                categoriesById = categoriesById,
+                methodsById = methodsById,
+                onApproveOne = { txId -> viewModel.reviewTransaction(txId, approve = true) },
+                onRejectOne = { txId -> viewModel.reviewTransaction(txId, approve = false) },
+                onApproveAll = { viewModel.approveAllPendingTransactions() },
+                onDismiss = { showPendingApprovalsSheet = false }
+            )
+        }
+    }
 
     if (updateState.showModal && updateState.hasUpdateAvailable) {
         UpdateAvailableDialog(
