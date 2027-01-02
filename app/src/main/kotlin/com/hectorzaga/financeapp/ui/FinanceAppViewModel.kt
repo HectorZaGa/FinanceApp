@@ -96,6 +96,9 @@ class FinanceAppViewModel(
     private val _activeInviteLink = MutableStateFlow<InviteLinkResult?>(null)
     private val _pendingInvitePreview = MutableStateFlow<RemoteInvitePreview?>(null)
     private val _isForeground = MutableStateFlow(true)
+    private val _pendingApprovalsPromptArmed = MutableStateFlow(true)
+    val pendingApprovalsPromptArmed: StateFlow<Boolean> = _pendingApprovalsPromptArmed
+    private var pendingPromptTimeoutJob: Job? = null
     private var autoSyncDebounceJob: Job? = null
     private var lastKnownRevisionByRoom = mutableMapOf<String, Int>()
     @Volatile
@@ -261,14 +264,33 @@ class FinanceAppViewModel(
             repository.ensureCurrentMonthPeriodIfInitialized(targetWsId, now.year, now.monthValue)
         }
         startForegroundAutoSyncLoop()
+        armPendingApprovalsPrompt()
     }
 
     fun setAppForeground(inForeground: Boolean) {
         val wasForeground = _isForeground.value
         _isForeground.value = inForeground
         if (inForeground && !wasForeground) {
+            armPendingApprovalsPrompt()
             scheduleAutoSync(debounceMs = 250L)
+        } else if (!inForeground) {
+            pendingPromptTimeoutJob?.cancel()
+            _pendingApprovalsPromptArmed.value = false
         }
+    }
+
+    private fun armPendingApprovalsPrompt() {
+        _pendingApprovalsPromptArmed.value = true
+        pendingPromptTimeoutJob?.cancel()
+        pendingPromptTimeoutJob = viewModelScope.launch {
+            delay(8_000L)
+            _pendingApprovalsPromptArmed.value = false
+        }
+    }
+
+    fun consumePendingApprovalsPrompt() {
+        pendingPromptTimeoutJob?.cancel()
+        _pendingApprovalsPromptArmed.value = false
     }
 
     private fun startForegroundAutoSyncLoop() {
@@ -679,6 +701,35 @@ class FinanceAppViewModel(
             repository.reviewTransaction(transactionId, approve, rejectionReason, actor.userId, actor.displayName)
             scheduleAutoSync()
             _messages.tryEmit(if (approve) "Movimiento aprobado" else "Movimiento rechazado")
+        }
+    }
+
+    fun approveAllPendingTransactions() {
+        val state = uiState.value
+        val actor = state.activeMember ?: return
+        if (!actor.role.canApproveRecords) return
+        val pendingIds = state.transactions
+            .filter { it.approvalStatus == ApprovalStatus.PENDING_APPROVAL }
+            .map { it.id }
+        if (pendingIds.isEmpty()) return
+
+        viewModelScope.launch {
+            for (txId in pendingIds) {
+                repository.reviewTransaction(
+                    transactionId = txId,
+                    approve = true,
+                    rejectionReason = null,
+                    reviewerId = actor.userId,
+                    reviewerName = actor.displayName
+                )
+            }
+            scheduleAutoSync()
+            val message = if (pendingIds.size == 1) {
+                "1 movimiento aprobado"
+            } else {
+                "${pendingIds.size} movimientos aprobados"
+            }
+            _messages.tryEmit(message)
         }
     }
 
